@@ -1,6 +1,7 @@
 """Fallback handler for `intent=unclear` (and crashed handlers).
 
-Sends a short prompt asking the customer to rephrase, and logs a handoff.
+Business rule 2026-05-11: unclear/fallback flows stay silent on LINE; only
+confirmed order-trading and identity-verification flows may reply to customers.
 
 UAT round-2 fix (2026-05-06): pure greetings / generic openers like "hi",
 "午安", "有人嗎", "聯絡我們" used to get the long CLARIFY dump that listed
@@ -15,7 +16,6 @@ from __future__ import annotations
 import logging
 import re
 
-from cbas_linebot.integrations import line_client
 from cbas_linebot.intents import IntentResult
 from cbas_linebot.storage.repos import handoff_log, message_log, task as task_repo
 
@@ -83,15 +83,11 @@ async def handle(
 ) -> None:
     is_greeting = looks_like_greeting(text)
     reply = GREETING_REPLY if is_greeting else CLARIFY
-    try:
-        await line_client.push_text(line_id, reply)
-    except Exception:
-        log.exception("LINE push failed")
+    summary_prefix = "greeting" if is_greeting else "unclear"
     await message_log.insert(
         line_id=line_id, cusid=cusid, cusname=cusname,
         role="assistant", content=reply, task_id=task_id,
     )
-    summary_prefix = "greeting" if is_greeting else "unclear"
     await task_repo.update(
         task_id, status="waiting_user", last_bot_text=reply,
         summary=f"{summary_prefix}: {intent.summary or text[:40]}",
@@ -103,10 +99,6 @@ async def fallback(*, line_id: str, task_id: int, reason: str) -> None:
     await handoff_log.insert(
         task_id=task_id, line_id=line_id, cusid=None, reason=reason,
     )
-    try:
-        await line_client.push_text(line_id, FAILSAFE)
-    except Exception:
-        log.exception("LINE push failed")
     await message_log.insert(
         line_id=line_id, cusid=None, cusname=None,
         role="assistant", content=FAILSAFE, task_id=task_id,

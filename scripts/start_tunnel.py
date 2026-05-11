@@ -22,6 +22,22 @@ import sys
 import time
 from pathlib import Path
 
+
+def load_dotenv_if_present() -> None:
+    """Load simple KEY=VALUE pairs from project .env without printing secrets."""
+    env_path = PROJECT_ROOT / ".env"
+    if not env_path.is_file():
+        return
+    for raw in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = value
+
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 CF_CANDIDATES = [
@@ -42,6 +58,14 @@ def find_cloudflared() -> Path:
 
 
 URL_RX = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com", re.IGNORECASE)
+CONNECTED_RX = re.compile(
+    r"Registered tunnel connection|Updated to new configuration|Connection registered",
+    re.IGNORECASE,
+)
+ERROR_RX = re.compile(
+    r"Provided Tunnel token is not valid|failed to unmarshal quick Tunnel|error unmarshaling|ERR ",
+    re.IGNORECASE,
+)
 
 
 def main() -> int:
@@ -54,11 +78,17 @@ def main() -> int:
     args = parser.parse_args()
 
     cf = find_cloudflared()
+    load_dotenv_if_present()
     args.log.parent.mkdir(parents=True, exist_ok=True)
     log_f = args.log.open("w", encoding="utf-8")
 
     hostname = (args.hostname or "").strip()
     public_url: str | None = f"https://{hostname}" if hostname else None
+    tunnel_token = (
+        os.environ.get("CLOUDFLARED_TUNNEL_TOKEN")
+        or os.environ.get("TUNNEL_TOKEN")
+        or ""
+    ).strip()
 
     print(f"[tunnel] cloudflared = {cf}")
     print(f"[tunnel] tunneling   → http://localhost:{args.port}")
@@ -71,14 +101,32 @@ def main() -> int:
     # both watch (for the URL) and tee into the log file.
     # NOTE: --protocol http2  →  bypass QUIC. Required when the corporate
     # network blocks egress UDP/7844 (we saw this on the prod machine too).
-    cmd = [str(cf), "tunnel"]
+    env = os.environ.copy()
     if hostname:
-        cmd.extend(["--hostname", hostname])
-    cmd.extend([
-        "--url", f"http://localhost:{args.port}",
-        "--protocol", "http2",
-        "--no-autoupdate", "--logfile", str(args.log),
-    ])
+        if not tunnel_token:
+            print("[tunnel] ERROR: fixed hostname requires a Cloudflare named tunnel token.")
+            print("[tunnel] Set CLOUDFLARED_TUNNEL_TOKEN in .env, with Public Hostname:")
+            print(f"[tunnel]   hostname: {hostname}")
+            print(f"[tunnel]   service : http://localhost:{args.port}")
+            print("[tunnel] For temporary testing only, run with --hostname \"\" to use Quick Tunnel.")
+            log_f.close()
+            return 2
+        env["TUNNEL_TOKEN"] = tunnel_token
+        # Token comes from environment, not command line, so it will not show in process lists.
+        cmd = [
+            str(cf), "tunnel",
+            "--protocol", "http2",
+            "--no-autoupdate", "--logfile", str(args.log),
+            "run",
+        ]
+    else:
+        # Account-less quick tunnel for temporary dev only. It cannot serve bot.psccbas.com.
+        cmd = [
+            str(cf), "tunnel",
+            "--url", f"http://localhost:{args.port}",
+            "--protocol", "http2",
+            "--no-autoupdate", "--logfile", str(args.log),
+        ]
 
     proc = subprocess.Popen(
         cmd,
@@ -88,9 +136,11 @@ def main() -> int:
         encoding="utf-8",
         errors="replace",
         bufsize=1,
+        env=env,
     )
 
     started = time.time()
+    connected = False
     if public_url:
         (PROJECT_ROOT / "tunnel_url.txt").write_text(public_url, encoding="utf-8")
         print("[tunnel] waiting for cloudflared connection …", flush=True)
@@ -101,6 +151,15 @@ def main() -> int:
         for line in proc.stdout:  # type: ignore[arg-type]
             log_f.write(line)
             log_f.flush()
+            stripped = line.strip()
+            if stripped and ERROR_RX.search(stripped):
+                print(f"[tunnel] cloudflared: {stripped}", flush=True)
+            if not connected and CONNECTED_RX.search(line):
+                connected = True
+                print("[tunnel] connected to Cloudflare", flush=True)
+                if public_url:
+                    print(f"[tunnel] public health → {public_url}/health", flush=True)
+                    print(f"[tunnel] webhook       → {public_url}/webhook/line-bot", flush=True)
             m = URL_RX.search(line)
             if m and not public_url:
                 public_url = m.group(0)
@@ -112,7 +171,7 @@ def main() -> int:
                 print(flush=True)
                 # write to file for other scripts to pick up
                 (PROJECT_ROOT / "tunnel_url.txt").write_text(public_url, encoding="utf-8")
-            # bail if it cannot start within 60s
+            # bail if quick tunnel cannot produce a URL within 60s
             if not public_url and time.time() - started > 60:
                 print("[tunnel] timed out waiting for URL — see log", flush=True)
                 break

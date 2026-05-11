@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 
 from cbas_linebot.features.settlement import repo
-from cbas_linebot.integrations import admin_client, line_client, teams_client
+from cbas_linebot.integrations import admin_client, teams_client
 from cbas_linebot.intents import IntentResult
 from cbas_linebot.storage.repos import handoff_log, message_log, task as task_repo
 
@@ -72,11 +72,9 @@ async def handle(
         )
         log.warning("settlement relay #%s failed: %s", relay_id, response)
 
-    try:
-        await line_client.push_text(line_id, reply_text)
-    except Exception:
-        log.exception("LINE push failed")
-
+    # Business rule 2026-05-11: settlement is not an order-trading or identity
+    # verification flow, so the bot must not push LINE. Keep the original reply
+    # in backend MessageLog/task state for audit/learning.
     await message_log.insert(
         line_id=line_id, cusid=cusid, cusname=cusname,
         role="assistant", content=reply_text, task_id=task_id,

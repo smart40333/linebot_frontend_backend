@@ -139,6 +139,9 @@ async def quota_respond(req: QuotaRespondReq):
         raise HTTPException(400, "此 CUSID 尚未綁定 LINE，無法推送。")
 
     if not req.dry_run:
+        # Human/admin-approved quota confirmation is allowed to push. The
+        # no-push rule only suppresses LLM automatic replies outside order/
+        # identity flows.
         await line_client.push_text(line_id, msg)
         await message_log.insert(
             line_id=line_id,
@@ -158,8 +161,10 @@ async def quota_respond(req: QuotaRespondReq):
         if req.quota_asking_id:
             await repo.mark_quota_replied(req.quota_asking_id, qty, msg)
         await broadcaster.broadcast({"type": "quota"})
-        await broadcaster.broadcast({"type": "feed", "ev": "QUOTA-REPLY", "what": f"{cusid} {code} {qty}張"})
-    return {"ok": True, "dry_run": req.dry_run, "line_id": line_id, "message": msg}
+        await broadcaster.broadcast({
+            "type": "feed", "ev": "QUOTA-REPLY", "what": f"{cusid} {code} {qty}張"
+        })
+    return {"ok": True, "dry_run": req.dry_run, "line_id": line_id, "message": msg, "pushed": not req.dry_run}
 
 
 # TODO B-1-1: GET /api/quota/{id}/triage  → AI 二次分類風險/緊急

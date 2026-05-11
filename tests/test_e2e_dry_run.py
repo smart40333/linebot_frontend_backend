@@ -133,20 +133,15 @@ def install_orchestrator_mocks(
 def install_line_client_mock(monkeypatch: pytest.MonkeyPatch, store: FakeStore) -> None:
     from cbas_linebot.integrations import line_client
     from cbas_linebot.features.order import handler as order_handler
-    from cbas_linebot.features.settlement import handler as settlement_handler
-    from cbas_linebot.features.faq import handler as faq_handler
-    from cbas_linebot.features.unclear import handler as unclear_handler
 
     async def fake_push(line_id, text):
         store.push(line_id, text)
 
-    # The handlers reference line_client by attribute access through the
-    # integrations module; monkeypatching the source attribute is enough.
+    # Only order/identity flows should retain LINE push capability under the
+    # current production rule. These e2e dry-run cases patch order pushes here;
+    # non-order handlers intentionally no longer import line_client.
     monkeypatch.setattr(line_client, "push_text", fake_push)
     monkeypatch.setattr(order_handler.line_client, "push_text", fake_push)
-    monkeypatch.setattr(settlement_handler.line_client, "push_text", fake_push)
-    monkeypatch.setattr(faq_handler.line_client, "push_text", fake_push)
-    monkeypatch.setattr(unclear_handler.line_client, "push_text", fake_push)
 
 
 def install_order_repo_mock(
@@ -671,8 +666,8 @@ async def test_D_new_name_replaces_candidates(monkeypatch, tmp_path):
 # ─── Scenario E: FAQ approved-only — search_history must NOT be called ──
 
 @pytest.mark.asyncio
-async def test_E_faq_approved_high_score_answers(monkeypatch):
-    """High-score FAQ match → answer phrased from FAQ, NEVER search_history."""
+async def test_E_faq_approved_high_score_logs_without_push(monkeypatch):
+    """High-score FAQ match → answer is logged, NEVER search_history or LINE-push."""
     from cbas_linebot.features.faq import handler as faq_handler
     from cbas_linebot.features.faq import search as faq_search
     from cbas_linebot.integrations import openai_client
@@ -725,13 +720,14 @@ async def test_E_faq_approved_high_score_answers(monkeypatch):
     assert store.history_search_calls == [], (
         "search_history must never be called for customer-facing answers"
     )
-    assert any("買 代號 張數 價格" in t for t in store.push_texts)
+    assert store.push_texts == []
+    assert any("買 代號 張數 價格" in row.get("content", "") for row in store.message_log)
     assert any(s == (5005, "done") for s in store.task_closes)
 
 
 @pytest.mark.asyncio
 async def test_E_faq_low_score_handsoff_no_history_fallback(monkeypatch):
-    """Low-score FAQ → handoff text. search_history MUST NOT be touched."""
+    """Low-score FAQ → handoff text is logged, no LINE push/history fallback."""
     from cbas_linebot.features.faq import handler as faq_handler
     from cbas_linebot.features.faq import search as faq_search
     from cbas_linebot.intents import Intent, IntentResult
@@ -778,9 +774,11 @@ async def test_E_faq_low_score_handsoff_no_history_fallback(monkeypatch):
 
     assert store.history_search_calls == []
     assert store.handoffs and "low confidence" in store.handoffs[0]["reason"]
+    assert store.push_texts == []
     assert any(
-        "客服" in t or "專人" in t for t in store.push_texts
-    ), f"handoff message expected, got {store.push_texts}"
+        "客服" in row.get("content", "") or "專人" in row.get("content", "")
+        for row in store.message_log
+    ), f"handoff message log expected, got {store.message_log}"
     assert any(s == (5006, "handoff") for s in store.task_closes)
 
 
@@ -796,8 +794,8 @@ def test_E_faq_handler_does_not_import_search_history():
 # ─── Scenario F: Settlement Teams success / failure ─────────────────────
 
 @pytest.mark.asyncio
-async def test_F_settlement_teams_success_pushes_relayed(monkeypatch):
-    """Teams 2xx → push 「已轉達結算同仁…」."""
+async def test_F_settlement_teams_success_logs_relayed_without_push(monkeypatch):
+    """Teams 2xx → log 「已轉達結算同仁…」 without LINE push."""
     from cbas_linebot.features.settlement import handler as settlement_handler
     from cbas_linebot.intents import Intent, IntentResult
     from cbas_linebot.storage.repos import task as task_repo
@@ -821,10 +819,9 @@ async def test_F_settlement_teams_success_pushes_relayed(monkeypatch):
     )
 
     assert store.relay_marks and store.relay_marks[0][1] == "sent"
-    # REPLY_RELAYED uses 「已轉達」. Failure path uses 「無法完成」; they're
-    # mutually exclusive so this assertion pinpoints the success wording.
-    assert any("已轉達" in t for t in store.push_texts), (
-        f"success path must push 已轉達, got {store.push_texts}"
+    assert store.push_texts == []
+    assert any("已轉達" in row.get("content", "") for row in store.message_log), (
+        f"success path must log 已轉達, got {store.message_log}"
     )
     assert store.handoffs == [], "success path must not handoff"
     assert any(s == (6006, "handoff") for s in store.task_closes)
@@ -832,8 +829,7 @@ async def test_F_settlement_teams_success_pushes_relayed(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_F_settlement_teams_failure_does_not_claim_relayed(monkeypatch):
-    """Teams unreachable / no URL → push softer reply, NEVER claim
-    「已轉達」, write a HandoffLog."""
+    """Teams unreachable / no URL → log softer reply, no LINE push, HandoffLog."""
     from cbas_linebot.features.settlement import handler as settlement_handler
     from cbas_linebot.intents import Intent, IntentResult
     from cbas_linebot.storage.repos import task as task_repo
@@ -858,11 +854,12 @@ async def test_F_settlement_teams_failure_does_not_claim_relayed(monkeypatch):
     )
 
     assert store.relay_marks and store.relay_marks[0][1] == "failed"
-    for t in store.push_texts:
-        assert "已轉達" not in t and "已轉給" not in t, (
-            f"failure path leaked 已轉達/已轉給 to customer: {t!r}"
+    assert store.push_texts == []
+    for row in store.message_log:
+        assert "已轉達" not in row.get("content", "") and "已轉給" not in row.get("content", ""), (
+            f"failure path logged 已轉達/已轉給: {row!r}"
         )
-    assert any("無法完成" in t or "客服" in t for t in store.push_texts)
+    assert any("無法完成" in row.get("content", "") or "客服" in row.get("content", "") for row in store.message_log)
     assert store.handoffs, "failure path must record a HandoffLog"
     assert any(s == (6007, "handoff") for s in store.task_closes)
 

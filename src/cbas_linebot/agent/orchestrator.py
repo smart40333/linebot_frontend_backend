@@ -87,10 +87,9 @@ async def _active_task_summary(line_id: str) -> dict | None:
 
 
 async def _emergency_push(line_id: str, task_id: int) -> None:
-    try:
-        await line_client.push_text(line_id, DEFAULT_FALLBACK_TEXT)
-    except Exception:
-        log.exception("emergency push failed")
+    # Business rule 2026-05-11: generic emergency fallback is not a confirmed
+    # order-trading or identity-verification reply, so keep LINE silent while
+    # preserving the would-have-replied text for backend audit/learning.
     try:
         await message_log.insert(
             line_id=line_id, cusid=None, cusname=None,

@@ -14,7 +14,7 @@ import logging
 
 from cbas_linebot.features.faq import repo as faq_repo
 from cbas_linebot.features.faq.search import search_faq
-from cbas_linebot.integrations import line_client, openai_client
+from cbas_linebot.integrations import openai_client
 from cbas_linebot.intents import IntentResult
 from cbas_linebot.storage.repos import handoff_log, message_log, task as task_repo
 
@@ -40,10 +40,12 @@ HANDOFF_TEXT = (
 
 async def _push(*, line_id: str, cusid: str | None, cusname: str | None,
                 text: str, task_id: int, status: str) -> None:
-    try:
-        await line_client.push_text(line_id, text)
-    except Exception:
-        log.exception("LINE push failed")
+    """Record the original FAQ reply internally without pushing LINE.
+
+    Business rule 2026-05-11: FAQ/system-help is not order-trading or identity
+    verification, so LINE Bot must stay silent even when approved FAQ exists;
+    keep the would-have-replied text in backend logs for audit/learning.
+    """
     await message_log.insert(
         line_id=line_id, cusid=cusid, cusname=cusname,
         role="assistant", content=text, task_id=task_id,

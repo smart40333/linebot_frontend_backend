@@ -63,23 +63,28 @@ def test_bug4_non_greeting_examples(msg):
 
 
 @pytest.mark.asyncio
-async def test_bug4_unclear_handler_replies_greeting(monkeypatch):
-    """When the message is greeting-shaped, the unclear handler pushes
-    GREETING_REPLY (short, friendly), NOT the long CLARIFY dump."""
+async def test_bug4_unclear_handler_records_greeting_without_line_reply(monkeypatch):
+    """Current production rule: unclear/greeting messages stay silent on LINE.
+
+    Greeting detection is still kept for dashboard/task summaries, but the bot
+    only replies to confirmed order-trading and identity-verification flows.
+    """
     from cbas_linebot.features.unclear import handler as unclear_handler
     from cbas_linebot.intents import Intent, IntentResult
     from cbas_linebot.storage.repos import message_log, task as task_repo
 
     pushes: list[str] = []
+    assistant_logs: list[str] = []
     summaries: list[str] = []
 
     async def fake_push(line_id, text): pushes.append(text)
-    async def fake_msglog(**kw): return 1
+    async def fake_msglog(**kw):
+        if kw.get("role") == "assistant": assistant_logs.append(kw.get("content", ""))
+        return 1
     async def fake_update(task_id, **kw):
         if "summary" in kw: summaries.append(kw["summary"])
     async def fake_close(*a, **kw): pass
 
-    monkeypatch.setattr(unclear_handler.line_client, "push_text", fake_push)
     monkeypatch.setattr(message_log, "insert", fake_msglog)
     monkeypatch.setattr(task_repo, "update", fake_update)
     monkeypatch.setattr(task_repo, "close", fake_close)
@@ -88,24 +93,29 @@ async def test_bug4_unclear_handler_replies_greeting(monkeypatch):
         intent=IntentResult(intent=Intent.UNCLEAR, confidence="low"),
         line_id="U_X", text="hi", cusid="E1", cusname=None, task_id=1,
     )
-    assert pushes == [unclear_handler.GREETING_REPLY]
+    assert pushes == []
+    assert assistant_logs == [unclear_handler.GREETING_REPLY]
     assert any(s.startswith("greeting:") for s in summaries)
 
 
 @pytest.mark.asyncio
-async def test_bug4_unclear_handler_keeps_long_clarify_for_real_questions(monkeypatch):
-    """Non-greeting unclear messages still get the long CLARIFY text."""
+async def test_bug4_unclear_handler_records_real_question_without_line_reply(monkeypatch):
+    """Non-greeting unclear messages also stay silent under current rule."""
     from cbas_linebot.features.unclear import handler as unclear_handler
     from cbas_linebot.intents import Intent, IntentResult
     from cbas_linebot.storage.repos import message_log, task as task_repo
 
     pushes: list[str] = []
+    assistant_logs: list[str] = []
+    summaries: list[str] = []
     async def fake_push(line_id, text): pushes.append(text)
-    async def fake_msglog(**kw): return 1
-    async def fake_update(*a, **kw): pass
+    async def fake_msglog(**kw):
+        if kw.get("role") == "assistant": assistant_logs.append(kw.get("content", ""))
+        return 1
+    async def fake_update(*a, **kw):
+        if "summary" in kw: summaries.append(kw["summary"])
     async def fake_close(*a, **kw): pass
 
-    monkeypatch.setattr(unclear_handler.line_client, "push_text", fake_push)
     monkeypatch.setattr(message_log, "insert", fake_msglog)
     monkeypatch.setattr(task_repo, "update", fake_update)
     monkeypatch.setattr(task_repo, "close", fake_close)
@@ -115,7 +125,9 @@ async def test_bug4_unclear_handler_keeps_long_clarify_for_real_questions(monkey
         line_id="U_X", text="我有一個問題不知道怎麼問",
         cusid="E1", cusname=None, task_id=1,
     )
-    assert pushes == [unclear_handler.CLARIFY]
+    assert pushes == []
+    assert assistant_logs == [unclear_handler.CLARIFY]
+    assert any(s.startswith("unclear:") for s in summaries)
 
 
 # ─── Bug 5 — identity correction: clean up stale Pending ─────────────────

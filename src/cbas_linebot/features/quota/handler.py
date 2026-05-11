@@ -6,7 +6,7 @@ import logging
 
 from cbas_linebot.features.order import repo as order_repo
 from cbas_linebot.features.quota import repo
-from cbas_linebot.integrations import admin_client, line_client
+from cbas_linebot.integrations import admin_client
 from cbas_linebot.intents import IntentResult
 from cbas_linebot.storage.repos import message_log, task as task_repo
 
@@ -23,12 +23,15 @@ PROMPT_NEED_CODE = (
 )
 
 
-async def _push(*, line_id: str, cusid: str | None, cusname: str | None,
-                text: str, task_id: int, terminal: bool = False) -> None:
-    try:
-        await line_client.push_text(line_id, text)
-    except Exception:
-        log.exception("LINE push failed")
+async def _record_backend_reply(*, line_id: str, cusid: str | None, cusname: str | None,
+                                text: str, task_id: int,
+                                terminal: bool = False) -> None:
+    """Record the original quota reply internally without pushing LINE.
+
+    Business rule 2026-05-11: only confirmed order-trading and identity
+    verification flows may push LINE replies. Quota still records/admin-notifies,
+    and keeps the assistant reply in MessageLog/task state for audit/learning.
+    """
     await message_log.insert(
         line_id=line_id, cusid=cusid, cusname=cusname,
         role="assistant", content=text, task_id=task_id,
@@ -49,8 +52,8 @@ async def handle(
     line_message_id: str | None = None,
 ) -> None:
     if not cusid:
-        await _push(line_id=line_id, cusid=None, cusname=cusname,
-                    text=PROMPT_NOT_BOUND, task_id=task_id)
+        await _record_backend_reply(line_id=line_id, cusid=None, cusname=cusname,
+                                    text=PROMPT_NOT_BOUND, task_id=task_id)
         await task_repo.update(task_id, status="waiting_user",
                                summary="quota: customer not bound — awaiting identity")
         return
@@ -68,8 +71,8 @@ async def handle(
             cb_name = cb["name"]
 
     if not code:
-        await _push(line_id=line_id, cusid=cusid, cusname=cusname,
-                    text=PROMPT_NEED_CODE, task_id=task_id)
+        await _record_backend_reply(line_id=line_id, cusid=cusid, cusname=cusname,
+                                    text=PROMPT_NEED_CODE, task_id=task_id)
         await task_repo.update(task_id, status="waiting_user",
                                summary="quota: missing security_code")
         return
@@ -103,6 +106,6 @@ async def handle(
     else:
         reply = "暫時無法登記您的額度查詢，已通知後台同仁協助處理。"
 
-    await _push(line_id=line_id, cusid=cusid, cusname=cusname,
-                text=reply, task_id=task_id, terminal=True)
+    await _record_backend_reply(line_id=line_id, cusid=cusid, cusname=cusname,
+                                text=reply, task_id=task_id, terminal=True)
     await task_repo.update(task_id, summary=f"quota inquiry {code} qty={intent.quantity}")
