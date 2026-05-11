@@ -1,0 +1,288 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CBAS Admin Console</title>
+<style>
+  :root {
+    --bg:#0b0f14; --panel:#131922; --panel2:#192231; --line:#263142;
+    --text:#e5e7eb; --muted:#94a3b8; --dim:#64748b; --accent:#f59e0b;
+    --ok:#22c55e; --warn:#facc15; --err:#ef4444; --blue:#38bdf8;
+    --font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", sans-serif;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  *{box-sizing:border-box} body{margin:0;background:var(--bg);color:var(--text);font:14px/1.45 var(--font)}
+  button,input,select,textarea{font:inherit;color:inherit} button{cursor:pointer}
+  .app{display:grid;grid-template-rows:58px 46px 1fr;height:100vh;overflow:hidden}
+  header{display:flex;align-items:center;justify-content:space-between;padding:0 20px;border-bottom:1px solid var(--line);background:#0d131c}
+  .brand{display:flex;align-items:baseline;gap:12px}.brand b{font-size:22px;color:var(--accent)}.brand span{color:var(--muted);font-family:var(--mono);font-size:12px}
+  .top-pills{display:flex;gap:10px;align-items:center}.pill{border:1px solid var(--line);border-radius:999px;padding:5px 10px;color:var(--muted);font-family:var(--mono);font-size:12px}.pill strong{color:var(--text)}
+  nav{display:flex;gap:6px;align-items:center;padding:6px 12px;border-bottom:1px solid var(--line);background:#101722;overflow-x:auto}
+  .tab-btn{border:1px solid transparent;background:transparent;color:var(--muted);border-radius:8px;padding:8px 12px;white-space:nowrap}.tab-btn.active{background:var(--panel2);border-color:var(--line);color:var(--accent)}.tab-btn:hover{color:var(--text);background:#151e2b}
+  main{overflow:auto;padding:18px}.tab{display:none}.tab.active{display:block}
+  .grid{display:grid;gap:14px}.grid.cols-2{grid-template-columns:repeat(2,minmax(0,1fr))}.grid.cols-3{grid-template-columns:repeat(3,minmax(0,1fr))}.grid.cols-4{grid-template-columns:repeat(4,minmax(0,1fr))}
+  @media(max-width:1200px){.grid.cols-2,.grid.cols-3,.grid.cols-4{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow:hidden}.card h2,.card h3{margin:0}.card-head{display:flex;align-items:center;justify-content:space-between;padding:13px 15px;border-bottom:1px solid var(--line);background:#101722}.card-head h2{font-size:16px}.card-head h3{font-size:15px}.tag{font-family:var(--mono);font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:3px 8px}.body{padding:14px}.muted{color:var(--muted)}.dim{color:var(--dim)}
+  .metric{padding:16px;background:var(--panel);border:1px solid var(--line);border-radius:12px}.metric .label{color:var(--muted);font-family:var(--mono);font-size:12px}.metric .num{font-size:30px;font-weight:700;margin-top:4px}.metric.ok .num{color:var(--ok)}.metric.warn .num{color:var(--warn)}.metric.err .num{color:var(--err)}
+  .row{display:flex;gap:10px;align-items:flex-start;justify-content:space-between;padding:10px;border-bottom:1px solid #202b3b}.row:last-child{border-bottom:0}.row:hover{background:#151e2b}.row-main{min-width:0}.row-title{font-weight:600}.row-sub{font-family:var(--mono);font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:760px}.list{max-height:420px;overflow:auto}.empty{padding:28px;text-align:center;color:var(--dim);font-style:italic}
+  input,textarea,select{width:100%;background:#0e141d;border:1px solid var(--line);border-radius:8px;padding:9px 10px;outline:none}textarea{min-height:78px;resize:vertical}label{display:block;color:var(--muted);font-size:12px;margin-bottom:5px}.field{margin-bottom:10px}.form-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}@media(max-width:900px){.form-row{grid-template-columns:1fr}}
+  .actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}.btn{background:#172033;border:1px solid var(--line);border-radius:8px;padding:8px 11px}.btn.primary{background:#7c4a03;border-color:#b45309;color:#fff}.btn.danger{background:#3f1515;border-color:#7f1d1d}.btn:hover{filter:brightness(1.12)}.tiny{font-size:12px;padding:5px 8px}
+  table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid #202b3b;padding:8px;text-align:left;vertical-align:top}th{color:var(--muted);font-family:var(--mono);font-size:11px}td.code{font-family:var(--mono);color:var(--blue)}td.num{text-align:right;font-family:var(--mono)}
+  .status-live{color:var(--ok)}.status-skeleton{color:var(--warn)}.status-partial{color:var(--blue)}.toast{margin-top:8px;color:var(--muted);min-height:20px}.toast.ok{color:var(--ok)}.toast.err{color:var(--err)}
+  .candidate{display:grid;grid-template-columns:1.1fr 1.2fr 150px;gap:10px;padding:12px;border-bottom:1px solid #202b3b}.candidate textarea{min-height:90px}.candidate-meta{font-family:var(--mono);font-size:11px;color:var(--muted)}@media(max-width:1100px){.candidate{grid-template-columns:1fr}}
+  .quota-layout{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(360px,.95fr);gap:14px;align-items:start}.quota-left,.quota-right{display:grid;gap:14px}.quota-dialogue{max-height:720px;overflow:auto}.clickable-row{cursor:pointer}.clickable-row:hover{background:#182338}.quota-chat{white-space:normal;max-width:520px}.full-width{grid-column:1/-1}@media(max-width:1200px){.quota-layout{grid-template-columns:1fr}.full-width{grid-column:auto}}
+  .qbox-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:12px 0}.qbox{border:1px solid #6d28d9;border-radius:10px;padding:11px;background:#1e1733}.qbox .k{font-size:12px;color:var(--muted)}.qbox .v{font-size:22px;font-weight:800;margin-top:3px}.num-ok{color:var(--ok);font-weight:800}.num-err{color:var(--err);font-weight:800}.flag-ok{color:var(--ok);font-weight:700}.flag-err{color:var(--err);font-weight:700}.customer-readonly{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.customer-readonly input[readonly]{background:#111827;color:#cbd5e1}.switch-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:8px}.switch-card{border:1px solid var(--line);border-radius:10px;background:#101722;padding:10px}.switch-card .switch-head{display:flex;justify-content:space-between;align-items:center;gap:8px}.switch{position:relative;display:inline-block;width:48px;height:26px}.switch input{opacity:0;width:0;height:0}.slider{position:absolute;cursor:pointer;inset:0;background:#334155;border-radius:999px;transition:.2s}.slider:before{position:absolute;content:"";height:20px;width:20px;left:3px;bottom:3px;background:white;border-radius:50%;transition:.2s}.switch input:checked+.slider{background:#7c3aed}.switch input:checked+.slider:before{transform:translateX(22px)}@media(max-width:900px){.customer-readonly,.switch-row{grid-template-columns:1fr}}.card.overview-card-unbound{border-color:#f59e0b}.card.overview-card-unbound>.card-head{background:#3a2606}.card.overview-card-pending{border-color:#38bdf8}.card.overview-card-pending>.card-head{background:#073448}.card.overview-card-customer{border-color:#7c3aed}.card.overview-card-customer>.card-head{background:#251a49}.card.quota-card-lookup{border-color:#2563eb}.card.quota-card-lookup>.card-head{background:#0b2447}.card.quota-card-manual{border-color:#7c3aed}.card.quota-card-manual>.card-head{background:#251a49}.card.quota-card-dialogue{border-color:#0891b2}.card.quota-card-dialogue>.card-head{background:#073448}.card.quota-card-summary{border-color:#ca8a04}.card.quota-card-summary>.card-head{background:#3a2606}.card.quota-card-decision{border-color:#a855f7}.card.quota-card-decision>.card-head{background:#2e174f}.card.quota-card-formula{border-color:#f97316}.card.quota-card-formula>.card-head{background:#3b1d08}.card.quota-card-raw{border-color:#16a34a}.card.quota-card-raw>.card-head{background:#0f331f}.card.quota-card-holdings{border-color:#64748b}.card.quota-card-holdings>.card-head{background:#1e293b}@media(max-width:900px){.qbox-grid{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand"><b>CBAS</b><span>Admin Console / Phase-1 Skeleton</span></div>
+    <div class="top-pills">
+      <span class="pill">Admin <strong id="adminHealth">checking</strong></span>
+      <span class="pill">未綁定 <strong id="topUnbound">0</strong></span>
+      <span class="pill">待驗證 <strong id="topPending">0</strong></span>
+      <span class="pill">今日額度 <strong id="topQuota">0</strong></span>
+      <span class="pill" id="clock">--:--:--</span>
+    </div>
+  </header>
+  <nav id="tabs">
+    <button class="tab-btn active" data-tab="overview">Dashboard 總覽</button>
+    <button class="tab-btn" data-tab="faqLearning">FAQ 學習</button>
+    <button class="tab-btn" data-tab="inventory">客戶庫存 / 額度</button>
+    <button class="tab-btn" data-tab="orders">下單</button>
+    <button class="tab-btn" data-tab="teams">Teams / Settlement</button>
+    <button class="tab-btn" data-tab="monitors">133008 / 105070</button>
+    <button class="tab-btn" data-tab="system">System / Logs</button>
+  </nav>
+
+  <main>
+    <section class="tab active" id="tab-overview">
+      <div class="grid cols-4">
+        <div class="metric warn"><div class="label">未綁定 LINE 用戶</div><div class="num" id="metricUnbound">0</div></div>
+        <div class="metric warn"><div class="label">待驗證 Pending</div><div class="num" id="metricPending">0</div></div>
+        <div class="metric ok"><div class="label">今日額度詢問</div><div class="num" id="metricQuota">0</div></div>
+        <div class="metric ok"><div class="label">WebSocket</div><div class="num" id="metricWs">—</div></div>
+      </div>
+      <div class="grid cols-3" style="margin-top:14px">
+        <div class="card overview-card-unbound"><div class="card-head"><h2>未綁定 LINE 用戶</h2><button class="btn tiny" onclick="clearUnbound()">清空</button></div><div class="list" id="unboundList"><div class="empty">loading…</div></div></div>
+        <div class="card overview-card-pending"><div class="card-head"><h2>待驗證 Pending</h2><button class="btn tiny" onclick="matchPending()">自動比對</button></div><div class="list" id="pendingList"><div class="empty">loading…</div></div></div>
+        <div class="card overview-card-customer"><div class="card-head"><h2>客戶綁定 / 查詢</h2><span class="tag">customer readonly + prefs</span></div><div class="body">
+          <div class="field"><label>LINE User ID</label><input id="bindUid" placeholder="從左側選取或手動輸入"></div>
+          <div class="form-row"><div class="field"><label>CUSID</label><input id="bindCusid" placeholder="客戶帳號"></div><div class="field"><label>姓名</label><input id="bindCusname" placeholder="姓名 LIKE"></div><div class="field"><label>Email</label><input id="bindEmail" readonly></div></div>
+          <div class="customer-readonly">
+            <div class="field"><label>BNKNAME</label><input id="custBnkName" readonly></div>
+            <div class="field"><label>BNKBRAH / BNKBRH</label><input id="custBnkBrh" readonly></div>
+            <div class="field"><label>BNKACTNO</label><input id="custBnkActNo" readonly></div>
+            <div class="field"><label>CENTERNO（集保帳號）</label><input id="custCenterNo" readonly></div>
+            <div class="field"><label>ADDRESS</label><input id="custAddress" readonly></div>
+            <div class="field"><label>CELLPHONE</label><input id="custCellphone" readonly></div>
+          </div>
+          <div class="switch-row">
+            <div class="switch-card"><div class="switch-head"><span>AuctionNofi</span><label class="switch"><input id="prefAuctionNofi" type="checkbox" onchange="saveCustomerPrefs()"><span class="slider"></span></label></div></div>
+            <div class="switch-card"><div class="switch-head"><span>IPO_Info</span><label class="switch"><input id="prefIpoInfo" type="checkbox" onchange="saveCustomerPrefs()"><span class="slider"></span></label></div></div>
+            <div class="switch-card"><div class="switch-head"><span>ready_to_pay</span><label class="switch"><input id="prefReadyToPay" type="checkbox" onchange="saveCustomerPrefs()"><span class="slider"></span></label></div></div>
+          </div>
+          <p class="dim">上方客戶資料為唯讀；此區只允許修改三個通知/功能開關。</p>
+          <div class="actions"><button class="btn" onclick="doSearch()">搜尋</button><button class="btn primary" onclick="doBind()">綁定</button><button class="btn danger" onclick="doUnbind()">解綁</button></div><div class="toast" id="bindToast"></div><div id="searchResults" class="list"></div>
+        </div></div>
+      </div>
+      <div class="grid cols-2" style="margin-top:14px">
+        <div class="card"><div class="card-head"><h2>今日額度詢問</h2><span class="tag" id="quotaTime">—</span></div><div class="body" id="todayQuota"><div class="empty">loading…</div></div></div>
+        <div class="card"><div class="card-head"><h2>Live Activity</h2><span class="tag">WS feed</span></div><div class="list" id="feed"><div class="empty">等待訊息…</div></div></div>
+      </div>
+    </section>
+
+    <section class="tab" id="tab-faqLearning">
+      <div class="card"><div class="card-head"><h2>FAQ 學習 / Daily Conversation Review</h2><span class="tag">learning-only</span></div><div class="body">
+        <p class="muted">每天 review 今日對話。候選問題來自 MessageLog，載入時 LLM 會先產生一版「草稿回答」，Admin 再 edit / approve / reject；草稿不會自動進 active FAQ。</p>
+        <div class="form-row"><div class="field"><label>日期</label><input id="faqDay" type="date"></div><div class="field"><label>筆數上限</label><input id="faqLimit" type="number" value="20" min="1" max="200"></div><div class="field"><label>LLM 草稿</label><select id="faqDraft"><option value="true" selected>先產生草稿</option><option value="false">只載入問題</option></select></div><div class="field"><label>&nbsp;</label><button class="btn primary" onclick="loadFaqLearning()">載入候選 + 草稿</button></div></div>
+      </div><div id="faqCandidates"><div class="empty">尚未載入</div></div></div>
+    </section>
+
+    <section class="tab" id="tab-inventory">
+      <div class="quota-layout">
+        <div class="quota-left">
+          <div class="card quota-card-lookup">
+            <div class="card-head"><h2>客戶庫存 / 可給額度查詢</h2><span class="tag status-partial">ASPROD + CMoney live</span></div>
+            <div class="body">
+              <p class="muted">輸入 CUSID 與詢問標的，或從右側客戶對話點「帶入」。資料來源：AS/400 FSPFLIB.ASPROD；有無擔保由 CMoney CB_Info 的「債券擔保情形」判斷。公式：一般有擔保視為 TCRI 1-4；板信/陽信擔保視為 TCRI 5；TCRI 5-9 合計上限總庫存 50%，TCRI 6-9 合計上限總庫存 15%。</p>
+              <div class="form-row">
+                <div class="field"><label>CUSID</label><input id="invCusid" placeholder="例如 W200362017"></div>
+                <div class="field"><label>詢問標的代號</label><input id="invCode" placeholder="例如 16095"></div>
+                <div class="field"><label>&nbsp;</label><button class="btn primary" onclick="loadInventory()">查詢庫存/額度</button></div>
+              </div>
+              <div class="toast" id="invToast"></div>
+            </div>
+            <div class="body" id="inventoryResult"><div class="empty">等待查詢</div></div>
+          </div>
+
+          <div class="card quota-card-manual">
+            <div class="card-head"><h2>人工額度詢問新增</h2><span class="tag">Quota_Asking</span></div>
+            <div class="body">
+              <div class="form-row"><div class="field"><label>CUSID</label><input id="mqCusid"></div><div class="field"><label>姓名</label><input id="mqCusname" readonly></div><div class="field"><label>標的</label><input id="mqCode"></div></div>
+              <div class="form-row"><div class="field"><label>標的名稱</label><input id="mqCodeName" readonly></div><div class="field"><label>張數</label><input id="mqQty" type="number"></div><div class="field"><label>客戶訊息 / 備註</label><input id="mqChat"></div></div>
+              <div class="actions"><button class="btn primary" onclick="addManualQuota()">新增額度詢問</button></div><div class="toast" id="mqToast"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="quota-right">
+          <div class="card quota-card-dialogue">
+            <div class="card-head"><h2>近兩週客戶詢問內容</h2><button class="btn tiny" onclick="loadQuotaRecent()">重新整理</button></div>
+            <div class="body"><p class="muted">客戶對話放在右側；點任一列或「帶入」按鈕，左側會直接查庫存與建議額度。</p></div>
+            <div id="quotaRecentBox" class="quota-dialogue"><div class="empty">loading…</div></div>
+          </div>
+        </div>
+
+        <div class="card full-width quota-card-summary">
+          <div class="card-head"><h2>近兩週標的詢問匯總</h2><span class="tag">14 days</span></div>
+          <div class="body" id="quotaSummaryBox"><div class="empty">loading…</div></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="tab" id="tab-orders">
+      <div class="grid cols-2">
+        <div class="card"><div class="card-head"><h2>OrderLog / CSV 產生紀錄</h2><button class="btn tiny" onclick="loadOrders()">重新載入</button></div><div class="body"><p class="muted">列出最近 OrderLog：標的、買賣、張數、價格、CSV 路徑、狀態與錯誤。CSV 產生後不對 LINE 回 success，這裡作內部 audit。</p></div><div class="body" id="orderLogBox"><div class="empty">尚未載入</div></div></div>
+        <div class="card"><div class="card-head"><h2>下單相關 Task / Pending 對話</h2><span class="tag">waiting / active</span></div><div class="body"><p class="muted">列出仍在 active/waiting 或最近看起來像下單的 Task，方便檢查 pending confirmation、slot filling、取消與異常。</p></div><div class="body" id="orderTaskBox"><div class="empty">尚未載入</div></div></div>
+      </div>
+    </section>
+
+    <section class="tab" id="tab-teams">
+      <div class="card"><div class="card-head"><h2>Teams / Settlement Relays</h2><span class="tag">Teams success before reply</span></div><div class="body"><p class="muted">Settlement「轉達」必須 Teams success 後才算完成。這裡先列 relay rows，後續加 retry/resolve。</p><button class="btn primary" onclick="loadRelays()">載入 Relays</button></div><div class="body" id="relaysBox"><div class="empty">尚未載入</div></div></div>
+    </section>
+
+    <section class="tab" id="tab-monitors">
+      <div class="grid cols-2">
+        <div class="card"><div class="card-head"><h2>133008 Monitor</h2><span class="tag status-partial">RPT_Monitor + CBASPROD</span></div><div class="body"><p class="muted">偵測 RPT_Monitor 的 [133008]，再用 AS/400 CBASPROD 組出在途庫存通知內容。Teams URL 必須由 .env 提供；未設定時只會 dry-run/顯示缺設定，不會假裝已發送。</p><div class="actions"><button class="btn" onclick="checkMonitor('133008',false,true)">檢查</button><button class="btn primary" onclick="checkMonitor('133008',true,true)">Teams dry-run</button><button class="btn danger" onclick="checkMonitor('133008',true,false)">正式發 Teams</button></div></div><div class="body" id="monitor133008Box"><div class="empty">尚未檢查</div></div></div>
+        <div class="card"><div class="card-head"><h2>105070 Monitor</h2><span class="tag status-partial">RPT_Monitor</span></div><div class="body"><p class="muted">偵測 RPT_Monitor 的 [105070] 處置股票，發送商品代碼/名稱到 Teams / Power Automate。具備當日已成功通知去重。</p><div class="actions"><button class="btn" onclick="checkMonitor('105070',false,true)">檢查</button><button class="btn primary" onclick="checkMonitor('105070',true,true)">Teams dry-run</button><button class="btn danger" onclick="checkMonitor('105070',true,false)">正式發 Teams</button></div></div><div class="body" id="monitor105070Box"><div class="empty">尚未檢查</div></div></div>
+      </div>
+      <div class="card" style="margin-top:14px"><div class="card-head"><h2>Monitor 通知紀錄</h2><button class="btn tiny" onclick="loadMonitorStatus()">重新整理</button></div><div class="body" id="monitorStatusBox"><div class="empty">loading…</div></div></div>
+    </section>
+
+    <section class="tab" id="tab-system">
+      <div class="grid cols-2">
+        <div class="card"><div class="card-head"><h2>System Health</h2><button class="btn tiny" onclick="loadSystem()">refresh</button></div><div class="body" id="systemBox"><div class="empty">loading…</div></div></div>
+        <div class="card"><div class="card-head"><h2>Recent Messages</h2><span class="tag">audit</span></div><div class="body" id="messagesBox"><div class="empty">loading…</div></div></div>
+      </div>
+    </section>
+  </main>
+</div>
+<script>
+const API=""; const $=(id)=>document.getElementById(id); let feed=[];
+function esc(s){return String(s??"").replaceAll("&","&amp;").replaceAll("<","&lt;").replaceAll(">","&gt;")}
+function nowTime(){return new Date().toLocaleTimeString("zh-TW",{hour12:false})}
+setInterval(()=>$("clock").textContent=nowTime(),1000); $("clock").textContent=nowTime();
+document.querySelectorAll('.tab-btn').forEach(b=>b.onclick=()=>{document.querySelectorAll('.tab-btn').forEach(x=>x.classList.remove('active'));document.querySelectorAll('.tab').forEach(x=>x.classList.remove('active'));b.classList.add('active');$('tab-'+b.dataset.tab).classList.add('active'); if(b.dataset.tab==='faqLearning') loadFaqLearning(); if(b.dataset.tab==='inventory') loadQuotaRecent(); if(b.dataset.tab==='orders') loadOrders(); if(b.dataset.tab==='teams') loadRelays(); if(b.dataset.tab==='monitors') loadMonitorStatus(); if(b.dataset.tab==='system') loadSystem();});
+function toast(id,msg,kind=''){const el=$(id); if(!el)return; el.className='toast '+kind; el.textContent=msg; setTimeout(()=>{el.textContent='';el.className='toast'},3500)}
+function pushFeed(ev,what){feed.unshift({t:nowTime(),ev,what});feed=feed.slice(0,40);$('feed').innerHTML=feed.map(x=>`<div class="row"><div class="row-main"><div class="row-title">${esc(x.ev)}</div><div class="row-sub">${esc(x.what)}</div></div><span class="tag">${x.t}</span></div>`).join('')}
+async function j(url,opt){const r=await fetch(url,opt); if(!r.ok) throw new Error(await r.text()); return await r.json()}
+async function health(){try{const d=await j('/health');$('adminHealth').textContent=d.status;$('metricWs').textContent=d.ws_clients??0}catch{$('adminHealth').textContent='error'}}
+function isOn(v){return ['on','true','1','yes','y'].includes(String(v??'').trim().toLowerCase())}
+function clearCustomerReadonly(){['custBnkName','custBnkBrh','custBnkActNo','custCenterNo','custAddress','custCellphone'].forEach(id=>$(id).value='');['prefAuctionNofi','prefIpoInfo','prefReadyToPay'].forEach(id=>$(id).checked=false)}
+function fillCustomerReadonly(r){$('bindEmail').value=r.Email||r.EMAIL||'';$('custBnkName').value=r.BNKNAME||'';$('custBnkBrh').value=r.BNKBRH||r.BNKBRAH||'';$('custBnkActNo').value=r.BNKACTNO||'';$('custCenterNo').value=r.CENTERNO||'';$('custAddress').value=r.ADDRESS||r.ADDRESS2||'';$('custCellphone').value=r.CELLPHONE||'';$('prefAuctionNofi').checked=isOn(r.AuctionNofi);$('prefIpoInfo').checked=isOn(r.IPO_Info);$('prefReadyToPay').checked=isOn(r.ready_to_pay)}
+async function loadUnbound(){try{const d=await j('/api/identity/unbound');const rows=d.users||[];$('topUnbound').textContent=$('metricUnbound').textContent=rows.length;$('unboundList').innerHTML=rows.length?rows.map(u=>`<div class="row" onclick='pickLine(${JSON.stringify(u)})'><div class="row-main"><div class="row-title">${esc(u.display_name||'—')}</div><div class="row-sub">${esc(u.line_id)}</div></div><span class="tag">${esc(u.last_seen||'')}</span></div>`).join(''):'<div class="empty">— no unbound users —</div>'}catch(e){console.warn(e)}}
+function pickLine(u){$('bindUid').value=u.line_id;$('bindCusid').value='';$('bindCusname').value='';$('bindEmail').value='';clearCustomerReadonly()}
+async function clearUnbound(){await fetch('/api/identity/unbound',{method:'DELETE'});loadUnbound()}
+async function loadPending(){try{const d=await j('/api/identity/pending');const rows=d.rows||[];$('topPending').textContent=$('metricPending').textContent=rows.length;$('pendingList').innerHTML=rows.length?rows.map(r=>`<div class="row" onclick='pickPending(${JSON.stringify(r)})'><div class="row-main"><div class="row-title">${esc(r.Name)}</div><div class="row-sub">${esc(r.Email)} · ${esc(r.LineID)}</div></div><span class="tag">pending</span></div>`).join(''):'<div class="empty">— no pending records —</div>'}catch(e){console.warn(e)}}
+function pickPending(r){$('bindUid').value=r.LineID;$('bindCusname').value=r.Name;$('bindEmail').value=r.Email;doSearch()}
+async function matchPending(){const d=await j('/api/identity/pending/match',{method:'POST'});pushFeed('MATCH',`自動比對 ${d.count||0} 筆`);loadPending();loadUnbound()}
+async function doSearch(){const cusid=$('bindCusid').value.trim(), cusname=$('bindCusname').value.trim(); if(!cusid&&!cusname){toast('bindToast','請輸入 CUSID 或姓名','err');return} const d=await j(`/api/identity/search?cusid=${encodeURIComponent(cusid)}&cusname=${encodeURIComponent(cusname)}`); const rows=d.results||[]; if(rows.length===1)fillCustomerReadonly(rows[0]); $('searchResults').innerHTML=rows.length?rows.map(r=>`<div class="row" onclick='pickCustomer(${JSON.stringify(r)})'><div class="row-main"><div class="row-title">${esc(r.CUSNAME)} / ${esc(r.CUSID)}</div><div class="row-sub">${esc(r.Email||'')} · ${esc(r.CELLPHONE||'')} · ${esc(r.BNKNAME||'')} · ${r.LineID?'bound':'unbound'}</div></div><span class="tag">${esc(r.match_by||'')}</span></div>`).join(''):'<div class="empty">查無結果</div>'}
+function pickCustomer(r){$('bindCusid').value=r.CUSID;$('bindCusname').value=r.CUSNAME;if(r.LineID)$('bindUid').value=r.LineID;fillCustomerReadonly(r);$('invCusid').value=r.CUSID;$('mqCusid').value=r.CUSID;$('mqCusname').value=r.CUSNAME}
+async function saveCustomerPrefs(){const cusid=$('bindCusid').value.trim();if(!cusid){toast('bindToast','請先搜尋/選取客戶再調整開關','err');return}const push={AuctionNofi:$('prefAuctionNofi').checked?'On':'Off',IPO_Info:$('prefIpoInfo').checked?'On':'Off',ready_to_pay:$('prefReadyToPay').checked?'On':'Off'};try{const d=await j('/api/identity/push-prefs',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cusid,push})});toast('bindToast',`開關已更新 (${d.rows_affected||0} row)`,'ok');pushFeed('PREFS',`${cusid} ${JSON.stringify(push)}`)}catch(e){toast('bindToast','開關更新失敗：'+e.message,'err')}}
+async function doBind(){const line_uid=$('bindUid').value.trim(),cusid=$('bindCusid').value.trim(); if(!line_uid||!cusid){toast('bindToast','需要 LINE UID 與 CUSID','err');return} await j('/api/identity/bind',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({line_uid,cusid})});toast('bindToast','綁定成功','ok');loadUnbound();loadPending()}
+async function doUnbind(){const line_uid=$('bindUid').value.trim(); if(!line_uid||!confirm('確定解綁？'))return; await j(`/api/identity/unbind/${encodeURIComponent(line_uid)}`,{method:'DELETE'});toast('bindToast','已解綁','ok')}
+async function loadQuota(){try{const d=await j('/api/quota/today');const rows=d.rows||[];$('topQuota').textContent=$('metricQuota').textContent=rows.length;$('quotaTime').textContent=nowTime();$('todayQuota').innerHTML=table(rows,['Underlying','UnderlyingName','Name','HowMany','Chat'])}catch(e){console.warn(e)}}
+function fmtMinute(v){if(!v)return '—'; const s=String(v); const m=s.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/); if(m)return `${m[1]} ${m[2]}`; const d=new Date(s); if(!Number.isNaN(d.getTime())){const pad=n=>String(n).padStart(2,'0'); return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;} return s.slice(0,16)}
+function tableCell(r,c){let v=r[c]??''; if(c==='CMoneyUpdateDate'||c==='UpdateDate'||c==='LastAskedDate'||c==='Date')v=fmtMinute(v); const txt=esc(String(v).slice(0,120)); if(c==='IsOverLimit')return `<td><span class="${v===true||String(v).toLowerCase()==='true'?'flag-err':'flag-ok'}">${txt}</span></td>`; return `<td>${txt}</td>`}
+function table(rows,cols){if(!rows.length)return '<div class="empty">— no rows —</div>';return `<table><thead><tr>${cols.map(c=>`<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${cols.map(c=>tableCell(r,c)).join('')}</tr>`).join('')}</tbody></table>`}
+$('mqCusid').addEventListener('blur',async function(){const v=this.value.trim();if(!v)return;try{const d=await j(`/api/identity/search?cusid=${encodeURIComponent(v)}`);$('mqCusname').value=d.results?.[0]?.CUSNAME||''}catch{}});
+$('mqCode').addEventListener('blur',async function(){const v=this.value.trim();if(!v)return;try{const d=await j(`/api/quota/cb-lookup?code=${encodeURIComponent(v)}`);$('mqCodeName').value=d.name||''}catch{}});
+async function addManualQuota(){const body={cusid:$('mqCusid').value.trim(),cusname:$('mqCusname').value.trim(),code:$('mqCode').value.trim(),code_name:$('mqCodeName').value.trim(),qty:parseInt($('mqQty').value)||0,chat:$('mqChat').value.trim()||'後台手動新增'}; await j('/api/quota/add',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});toast('mqToast','新增成功','ok');loadQuota()}
+async function loadFaqLearning(){
+  const day=$('faqDay').value||new Date().toISOString().slice(0,10),limit=$('faqLimit').value||20,draft=$('faqDraft')?.value||'true';
+  $('faqDay').value=day;
+  $('faqCandidates').innerHTML='<div class="empty">載入中，LLM 草稿產生可能需要幾秒…</div>';
+  try{
+    const d=await j(`/api/faq/learning-candidates?day=${day}&limit=${limit}&draft=${draft}`);
+    const rows=d.rows||[];
+    window.faqLearningRows=rows;
+    $('faqCandidates').innerHTML=rows.length?rows.map((r,i)=>`<div class="candidate"><div><b>${esc(r.Question)}</b><div class="candidate-meta">seen ${r.SeenCount||1} · task ${esc(r.SampleTaskID||'')} · ${esc(r.LastSeenAt||'')} · ${esc(r.DraftMode||'')}</div></div><div><textarea id="faqAns${i}" placeholder="LLM 草稿；請 Admin edit 後 approve/edit/reject">${esc(r.ProposedAnswer||'')}</textarea><div class="form-row"><div class="field"><label>Category</label><input id="faqCat${i}" placeholder="開戶/綁定/下單/額度/交割/系統操作"></div><div class="field"><label>Notes</label><input id="faqNote${i}" placeholder="備註 / source"></div></div></div><div><select id="faqDecision${i}"><option>needs_review</option><option>approve</option><option>edit</option><option>reject</option><option>defer</option></select><div class="actions"><button class="btn tiny primary" onclick="saveFaqReview(${i})">儲存審核</button></div><div class="toast" id="faqToast${i}"></div></div></div>`).join(''):'<div class="empty">今天沒有候選 FAQ 問題</div>';
+  }catch(e){$('faqCandidates').innerHTML='<div class="empty">載入失敗：'+esc(e.message)+'</div>'}
+}
+async function saveFaqReview(i){
+  const r=(window.faqLearningRows||[])[i]; if(!r)return;
+  const body={candidate_id:r.CandidateID||null,question:r.Question||'',llm_answer:r.ProposedAnswer||'',admin_answer:$('faqAns'+i).value||'',decision:$('faqDecision'+i).value||'needs_review',category:$('faqCat'+i).value||'',notes:$('faqNote'+i).value||''};
+  try{await j('/api/faq/learning-review',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});toast('faqToast'+i,'已儲存審核結果','ok')}
+  catch(e){toast('faqToast'+i,'儲存失敗：'+e.message,'err')}
+}
+let quotaRecentRows=[]; let selectedQuotaAsk=null;
+async function loadInventory(){
+  const cusid=$('invCusid').value.trim();
+  if(!cusid){toast('invToast','請輸入 CUSID','err');return}
+  const filter=$('invCode').value.trim().toLowerCase();
+  const params=new URLSearchParams({cusid});
+  if(filter) params.set('security_code',filter.toUpperCase());
+  $('inventoryResult').innerHTML='<div class="empty">查詢中…</div>';
+  $('invStatus') && ($('invStatus').textContent='loading');
+  try{
+    const d=await j(`/api/customer/inventory?${params.toString()}`);
+    const statusText=`${d.source_status} · ${d.holding_count||0}檔 · ${d.total_stor_qty||0}張`;
+    toast('invToast',statusText,d.source_status==='connected'?'ok':'err');
+    let holdings=d.holdings||[];
+    if(filter){holdings=holdings.filter(r=>String(r.SecurityCode||'').toLowerCase().includes(filter)||String(r.SecurityName||'').toLowerCase().includes(filter));}
+    const buckets=Object.values(d.quota_distribution?.Buckets||{});
+    const policyGroups=Object.values(d.quota_distribution?.PolicyGroups||{});
+    const formulaRows=policyGroups.length?policyGroups:buckets;
+    const dec=d.quota_decision;
+    const suggestedDefault=(dec && Number.isFinite(Number(dec.SuggestedQty)))?Number(dec.SuggestedQty):'';
+    const selectedId=selectedQuotaAsk?.ID||'';
+    const overLimit=dec?.Status==='over_limit'||(Number(dec?.CurrentBucketQty)>Number(dec?.LimitQty||Infinity));
+    const currentQtyClass=overLimit?'num-err':'num-ok';
+    const decisionHtml=dec?`<div class="card quota-card-decision" style="margin-bottom:12px"><div class="card-head"><h3>詢問標的可給額度建議</h3><span class="tag ${dec.Status==='over_limit'?'status-skeleton':dec.Status==='available'||dec.Status==='unrestricted'?'status-live':'status-partial'}">${esc(dec.Status)}</span></div><div class="body"><b>${esc(dec.SecurityCode||'')} ${esc(dec.SecurityName||'')}</b><p class="muted">${esc(dec.Message||'')}</p><div class="qbox-grid"><div class="qbox"><div class="k">總張數</div><div class="v">${esc(dec.TotalStorQty??d.total_stor_qty??'—')} 張</div></div><div class="qbox"><div class="k">群組上限</div><div class="v">${esc(dec.LimitQty??'—')} 張</div></div><div class="qbox"><div class="k">目前群組庫存</div><div class="v ${currentQtyClass}">${esc(dec.CurrentBucketQty??'—')} 張</div></div><div class="qbox"><div class="k">建議可給張數</div><div class="v">${esc(dec.SuggestedQtyDisplay??dec.SuggestedQty??'—')}</div></div></div><table><tbody><tr><th>Bucket</th><td>${esc(dec.BucketLabel||'')}</td></tr><tr><th>適用公式群組</th><td>${esc(dec.PolicyGroupLabel||dec.BucketLabel||'')}</td></tr><tr><th>TCRI/評等</th><td>${esc(dec.TcriCode||'')} / ${esc(dec.CreditRating||'')}</td></tr><tr><th>CMoney 擔保情形</th><td>${esc(dec.GuaranteeStatus||'—')}</td></tr><tr><th>CMoney更新</th><td>${esc(fmtMinute(dec.CMoneyUpdateDate))}</td></tr></tbody></table><div class="form-row" style="margin-top:12px"><div class="field"><label>實際要給客戶的張數</label><input id="quotaReplyQty" type="number" min="0" value="${esc(suggestedDefault)}"></div><div class="field"><label>將傳送訊息</label><input id="quotaReplyPreview" readonly value="此檔${esc(dec.SecurityName||dec.SecurityCode||'')}（${esc(dec.SecurityCode||'')}）可以給您${esc(suggestedDefault)}張額度。"></div><div class="field"><label>&nbsp;</label><button class="btn primary" onclick="sendQuotaResponse()">送出給客戶</button></div></div><div class="toast" id="quotaReplyToast"></div><p class="dim">${selectedId?'將更新 Quota_Asking ID '+esc(selectedId):'目前沒有選到右側詢問列；仍可依 CUSID 推送，但不會更新特定詢問列。'}</p></div></div>`:'';
+    $('inventoryResult').innerHTML=`${decisionHtml}<p class="muted">${esc(d.message||statusText)}<br><span class="dim">${esc(d.rule||'')}</span></p><div class="card quota-card-formula" style="margin-top:12px"><div class="card-head"><h3>TCRI 分布 / 可給額度公式</h3><span class="tag">總張數 ${esc(d.total_stor_qty||0)} 張</span></div><div class="body">${table(formulaRows,['BucketLabel','StorQty','RatioDisplay','LimitQty','RemainingQty','IsOverLimit'])}</div></div><div class="card quota-card-raw" style="margin-top:12px"><div class="card-head"><h3>TCRI 原始分布</h3><span class="tag">raw buckets</span></div><div class="body">${table(buckets,['BucketLabel','StorQty','RatioDisplay'])}</div></div><div class="card quota-card-holdings" style="margin-top:12px"><div class="card-head"><h3>ASPROD 客戶庫存</h3><span class="tag">holdings</span></div><div class="body">${table(holdings,['SecurityCode','SecurityName','StorQty','ContractCount','TcriCode','CreditRating','GuaranteeStatus','RiskRatio','LimitValueWan'])}</div></div>`;
+    const replyQty=$('quotaReplyQty'), preview=$('quotaReplyPreview'); if(replyQty&&preview&&dec){replyQty.addEventListener('input',()=>{preview.value=`此檔${dec.SecurityName||dec.SecurityCode||''}（${dec.SecurityCode||''}）可以給您${replyQty.value||0}張額度。`})}
+    return d;
+  }catch(e){
+    $('inventoryResult').innerHTML='<div class="empty">查詢失敗：'+esc(e.message)+'</div>';
+    toast('invToast','查詢失敗：'+e.message,'err');
+    throw e;
+  }
+}
+async function loadQuotaRecent(){
+  try{
+    const [summary,recent]=await Promise.all([j('/api/quota/summary?days=14'),j('/api/quota/recent?days=14')]);
+    const s=summary.rows||[], r=recent.rows||[]; quotaRecentRows=r;
+    $('quotaSummaryBox').innerHTML=s.length?table(s,['Underlying','UnderlyingName','AskCount','TotalQty','CustomerCount','LastAskedDate']):'<div class="empty">近兩週無額度詢問</div>';
+    $('quotaRecentBox').innerHTML=r.length?`<table><thead><tr><th>Date</th><th>客戶</th><th>標的</th><th>張數</th><th>客戶訊息</th><th>操作</th></tr></thead><tbody>${r.map((x,i)=>`<tr class="clickable-row" onclick="pickQuotaAskByIndex(${i})"><td>${esc(x.Date)}</td><td>${esc(x.CUSID)}<br><span class="dim">${esc(x.Name)}</span></td><td class="code">${esc(x.Underlying)}<br><span class="dim">${esc(x.UnderlyingName)}</span></td><td class="num">${esc(x.HowMany??'')}</td><td class="quota-chat">${esc(x.Chat||'')}</td><td><button class="btn tiny primary" onclick="event.stopPropagation();pickQuotaAskByIndex(${i})">帶入</button></td></tr>`).join('')}</tbody></table>`:'<div class="empty">近兩週無額度詢問明細</div>';
+  }catch(e){
+    $('quotaSummaryBox').innerHTML='<div class="empty">載入失敗：'+esc(e.message)+'</div>';
+    $('quotaRecentBox').innerHTML='<div class="empty">載入失敗：'+esc(e.message)+'</div>';
+  }
+}
+function pickQuotaAskByIndex(i){const r=quotaRecentRows[i]; if(r) pickQuotaAsk(r)}
+function pickQuotaAsk(r){selectedQuotaAsk=r||null;$('invCusid').value=r.CUSID||'';$('invCode').value=r.Underlying||'';$('mqCusid').value=r.CUSID||'';$('mqCusname').value=r.Name||'';$('mqCode').value=r.Underlying||'';$('mqCodeName').value=r.UnderlyingName||'';$('mqQty').value=r.HowMany||'';$('mqChat').value=r.Chat||'';loadInventory()}
+async function sendQuotaResponse(){const qty=parseInt($('quotaReplyQty')?.value||'');const cusid=$('invCusid').value.trim();const code=$('invCode').value.trim();const name=selectedQuotaAsk?.UnderlyingName||$('mqCodeName').value.trim()||code;if(!cusid||!code||Number.isNaN(qty)){toast('quotaReplyToast','請確認 CUSID、標的與張數','err');return}const msg=`此檔${name}（${code}）可以給您${qty}張額度。`;if(!confirm(`確定要透過 LINE 傳送？\n${msg}`))return;try{const d=await j('/api/quota/respond',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({quota_asking_id:selectedQuotaAsk?.ID||null,cusid,security_code:code,security_name:name,provided_qty:qty})});toast('quotaReplyToast','已送出：'+d.message,'ok');loadQuotaRecent();loadQuota()}catch(e){toast('quotaReplyToast','送出失敗：'+e.message,'err')}}
+async function loadOrders(){
+  try{
+    const [orders,tasks]=await Promise.all([j('/api/orders?limit=100'),j('/api/tasks?limit=100')]);
+    const orderRows=orders.rows||[];
+    $('orderLogBox').innerHTML=orderRows.length?table(orderRows,['OrderLogID','CUSID','CUSNAME','SecurityCode','SecurityName','BS','Quantity','Price','Serial','Status','CsvPath','Error','CreatedAt']):'<div class="empty">目前沒有 OrderLog</div>';
+    const taskRows=(tasks||[]).filter(r=>{const s=String((r.TaskType||'')+' '+(r.Status||'')+' '+(r.Summary||'')+' '+(r.LastUserText||'')).toLowerCase();return s.includes('order')||s.includes('pending')||s.includes('買')||s.includes('賣')||s.includes('委託')});
+    $('orderTaskBox').innerHTML=taskRows.length?table(taskRows.slice(0,80),['TaskID','CUSID','Status','Summary','LastUserText','LastBotText','UpdatedAt']):'<div class="empty">目前沒有下單相關 Task</div>';
+  }catch(e){
+    $('orderLogBox').innerHTML='<div class="empty">載入失敗：'+esc(e.message)+'</div>';
+    $('orderTaskBox').innerHTML='<div class="empty">載入失敗：'+esc(e.message)+'</div>';
+  }
+}
+async function loadRelays(){const d=await j('/api/relays?limit=100');$('relaysBox').innerHTML=table(d.rows||[],Object.keys((d.rows||[])[0]||{RelayID:'',CUSID:'',Status:'',CreatedAt:''}))}
+async function loadMonitorStatus(){try{const d=await j('/api/monitors/status?limit=50');$('monitorStatusBox').innerHTML=table(d.notifications||[],['MonitorCode','TradeDate','StockCode','StockName','NotifyStatus','ErrorText','NotifiedAt','CreatedAt'])}catch(e){$('monitorStatusBox').innerHTML='<div class="empty">載入失敗：'+esc(e.message)+'</div>'}}
+async function checkMonitor(code,notify,dryRun){const box=$('monitor'+code+'Box');box.innerHTML='<div class="empty">檢查中…</div>';try{const d=await j(`/api/monitors/${code}/check?notify=${notify?'true':'false'}&dry_run=${dryRun?'true':'false'}`,{method:'POST'});const nr=d.notify_result;const notifyText=nr?`<p class="muted">Notify: ${nr.ok?'OK':'FAILED'} · dry_run=${nr.dry_run} · configured=${nr.configured}${nr.error?' · '+esc(nr.error):''}</p>`:'';const preview=d.payload_preview?`<pre style="white-space:pre-wrap;color:var(--muted);background:#0e141d;border:1px solid var(--line);border-radius:8px;padding:10px">${esc(d.payload_preview.stock_list||d.payload_preview.transfer_text||'')}</pre>`:'';box.innerHTML=`<p class="muted">${esc(code)} detected ${d.detected_count} 筆，new ${d.new_count} 筆，notify=${d.notify_requested}，dry_run=${d.dry_run}</p>${notifyText}${preview}${table(d.new_rows||[], code==='133008'?['StockCode','StockName','CLNTransferQty','ASWTransferQty','TotalTransferQty']:['StockCode','StockName'])}`;loadMonitorStatus();pushFeed('MONITOR',`${code} detected ${d.detected_count}, new ${d.new_count}`)}catch(e){box.innerHTML='<div class="empty">檢查失敗：'+esc(e.message)+'</div>'}}
+async function loadSystem(){await health();try{const [msgs,llm,mods]=await Promise.all([j('/api/messages?limit=30'),j('/api/llm-runs?limit=20'),j('/api/dashboard/modules')]);$('systemBox').innerHTML='<h3>Modules</h3>'+table(mods.tabs||[],['key','label','status'])+'<h3 style="margin-top:16px">LLM Runs</h3>'+table(llm||[],['RunID','Purpose','Model','Error','CreatedAt']);$('messagesBox').innerHTML=table(msgs||[],['MessageID','CUSID','Role','Content','TaskID','CreatedAt'])}catch(e){$('systemBox').innerHTML='<div class="empty">'+esc(e.message)+'</div>'}}
+function connectWS(){const proto=location.protocol==='https:'?'wss:':'ws:';const ws=new WebSocket(`${proto}//${location.host}/ws/dashboard`);ws.onopen=()=>{pushFeed('WS','connected');$('metricWs').textContent='on'};ws.onclose=()=>{$('metricWs').textContent='off';setTimeout(connectWS,3000)};ws.onmessage=e=>{try{const m=JSON.parse(e.data);if(m.type==='feed')pushFeed(m.ev||'INFO',m.what||'');if(m.type==='unbound')loadUnbound();if(m.type==='pending')loadPending();if(m.type==='quota')loadQuota()}catch{}}}
+function hardRefresh(){health();loadUnbound();loadPending();loadQuota()} setInterval(hardRefresh,60000); hardRefresh(); loadSystem(); connectWS();
+</script>
+</body>
+</html>

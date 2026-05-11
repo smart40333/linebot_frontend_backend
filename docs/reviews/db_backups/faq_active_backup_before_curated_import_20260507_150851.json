@@ -1,0 +1,200 @@
+[
+  {
+    "FaqID": 1,
+    "Category": null,
+    "Question": "APP小冊子(第一版測試)",
+    "Answer": "【統一證券新的CBAS交易平台，讓您更輕鬆下單】\n【幫助您節省時間、提升交易效率，並在市場波動中做出更快更精準的決策】",
+    "SourceFile": "cbas_qa.pptx",
+    "EmbeddingModel": "text-embedding-3-small",
+    "Status": "active",
+    "CreatedAt": "2026-05-05 15:42:10.353000",
+    "UpdatedAt": "2026-05-05 15:42:10.353000"
+  },
+  {
+    "FaqID": 2,
+    "Category": null,
+    "Question": "統一證券感謝您來開戶，需請您留意…",
+    "Answer": "提醒您，若您剛填寫完文件，開戶還尚未完成，尚有包含自動扣款授權核印(透過票交所進行所需時間1~2週不等)等覆核程序需進行，目前待審核件多，至少需一個月以上時間，流程完成後本單位會以PSC.CBAS@uni-psg.com信箱寄送CBAS開戶完成通知信給您。",
+    "SourceFile": "cbas_qa.pptx",
+    "EmbeddingModel": "text-embedding-3-small",
+    "Status": "active",
+    "CreatedAt": "2026-05-05 15:42:10.370000",
+    "UpdatedAt": "2026-05-05 15:42:10.370000"
+  },
+  {
+    "FaqID": 3,
+    "Category": null,
+    "Question": "統一證券感謝您來開戶，需請您留意…",
+    "Answer": "CBAS交易資訊網登入問題 :\n1.若您已有統一證券/期貨帳戶：\n待衍生性金融商品帳戶開立完成後，直接用統一證券/期貨帳戶登入CBAS資訊網。\n\n2.無統一證券/期貨帳戶，僅開立衍生性金融商品帳戶：\n(收到密碼並未代表開戶成功)開戶台會郵寄密碼給您，再請留意掛號信。\n(收到密碼請先至平台進行首次登入與密碼變更，請設定英文含數字至少6碼以上之優質密碼，以確保後續交易安全。)\n(平台資訊:  [手機]統一E指發APP)\n(平台資訊:  [電腦]統一證券官網 E統金  https://h5trade.pscnet.com.tw/PSCWeb/WebLogin.aspx)",
+    "SourceFile": "cbas_qa.pptx",
+    "EmbeddingModel": "text-embedding-3-small",
+    "Status": "active",
+    "CreatedAt": "2026-05-05 15:42:10.370000",
+    "UpdatedAt": "2026-05-05 15:42:10.370000"
+  },
+  {
+    "FaqID": 4,
+    "Category": null,
+    "Question": "統一證券感謝您來開戶，需請您留意…",
+    "Answer": "統一證券感謝您來開戶，需請您留意…",
+    "SourceFile": "cbas_qa.pptx",
+    "EmbeddingModel": "text-embedding-3-small",
+    "Status": "active",
+    "CreatedAt": "2026-05-05 15:42:10.370000",
+    "UpdatedAt": "2026-05-05 15:42:10.370000"
+  },
+  {
+    "FaqID": 5,
+    "Category": null,
+    "Question": "CBAS APP優點",
+    "Answer": "CBAS報價與CB市場資訊\n準確的買賣交易資訊與閃電下單\n契約、交易確認書一覽\n安全加密與快速登入",
+    "SourceFile": "cbas_qa.pptx",
+    "EmbeddingModel": "text-embedding-3-small",
+    "Status": "active",
+    "CreatedAt": "2026-05-05 15:42:10.387000",
+    "UpdatedAt": "2026-05-05 15:42:10.387000"
+  },
+  {
+    "FaqID": 6,
+    "Category": null,
+    "Question": "【注意事項】",
+    "Answer": "此商品有高度槓桿性，可能損失全部權利金，\n從事本交易者應符合本公司所定風險承受度等級。\n為了APP操作上無疑慮，請務必加入官方LINE帳號進行綁定(加入官方LINE需先回答問題核對身分)，LINE ID: @psc.cbas。\n公司成交明細、報價表等通知皆以mail發送，請確保您留存的信箱可以收到件。\n交易時間(委託時間8:35AM~13:30PM)。\n無擔保TCRI 6級以上的標的信用風險較高，券商在這類標的額度會較少或沒有額度，如經評估開放這類標的，會優先提供給高庫存者。\n個別標的額度限制依發行量及信用評級不同，無擔保TCRI5~7級在額度有限下，\u000b客戶承作這類標的原則上以不超過客戶自己庫存20%為限(其中TCRI6~7級在5%內)。\n(目前)手續費計收方式:電子單：110元/張，當日同一CB買滿10張則降為100元/張，\u000b庫存達200張不限張數皆為100元/張。",
+    "SourceFile": "cbas_qa.pptx",
+    "EmbeddingModel": "text-embedding-3-small",
+    "Status": "active",
+    "CreatedAt": "2026-05-05 15:42:10.387000",
+    "UpdatedAt": "2026-05-05 15:42:10.387000"
+  },
+  {
+    "FaqID": 7,
+    "Category": null,
+    "Question": "【選擇權投資人的優點與風險】",
+    "Answer": "CBAS 選擇權投資人優點：\nCBAS選擇權為美式選擇權，可於到期日前隨時行使權利。\n只需要付權利金，就能參與可轉債價格的漲跌\n若標的資產發生債信問題，投資人僅損失權利金，不需承擔發行可轉債公司的信用風險。\n存續期間比一般選擇權更長\nCBAS 選擇權投資人風險：\n選擇權投資人必須承受公司股價波動風險與交易時之流動風險。\nCB市價若低於履約價、或是選擇權到期，選擇權價值可能歸零。\n交易商可能有違約風險(交易對手風險)。\n可能發生標的資產發行公司提前贖回等各項提前終止情形所列之情事致契約面臨提前終止的風險，投資人可能會產生損失",
+    "SourceFile": "cbas_qa.pptx",
+    "EmbeddingModel": "text-embedding-3-small",
+    "Status": "active",
+    "CreatedAt": "2026-05-05 15:42:10.400000",
+    "UpdatedAt": "2026-05-05 15:42:10.400000"
+  },
+  {
+    "FaqID": 8,
+    "Category": "【新手需知Q&A】",
+    "Question": "您是否了解CBAS在哪些情況下會提前到期",
+    "Answer": "承作CBAS可能因標的可轉債發生信用事件等特定條件致契約提前終止，造成投資人損失。\u000b若可轉債流通在外餘額低於原發行總額之10％者，或者普通股在集中交易市場或證券商營業處所之收盤價連續30個營業日超過當時轉換價格達30％者，發行公司得依轉換辦法行使收回權，以現金按約定之價格（通常為面額）收回全部債券。(細部條款內容請詳見-交易確認書)",
+    "SourceFile": "cbas_qa.pptx",
+    "EmbeddingModel": "text-embedding-3-small",
+    "Status": "active",
+    "CreatedAt": "2026-05-05 15:42:10.400000",
+    "UpdatedAt": "2026-05-05 15:42:10.400000"
+  },
+  {
+    "FaqID": 9,
+    "Category": "【新手需知Q&A】",
+    "Question": "持有CBAS的最大可能損失為何?",
+    "Answer": "最大損失即為付出的權利金。",
+    "SourceFile": "cbas_qa.pptx",
+    "EmbeddingModel": "text-embedding-3-small",
+    "Status": "active",
+    "CreatedAt": "2026-05-05 15:42:10.400000",
+    "UpdatedAt": "2026-05-05 15:42:10.400000"
+  },
+  {
+    "FaqID": 10,
+    "Category": "【新手需知Q&A】",
+    "Question": "CBAS到期，會自動執行賣出嗎？如果不賣出結果會如何？",
+    "Answer": "不會自動幫投資人執行賣出；若到期沒有賣出則投資人的投資金額將會歸零。",
+    "SourceFile": "cbas_qa.pptx",
+    "EmbeddingModel": "text-embedding-3-small",
+    "Status": "active",
+    "CreatedAt": "2026-05-05 15:42:10.417000",
+    "UpdatedAt": "2026-05-05 15:42:10.417000"
+  },
+  {
+    "FaqID": 11,
+    "Category": "【新手需知Q&A】",
+    "Question": "怎麼計算CBAS現金交割",
+    "Answer": "現金交割：每張結算交割金額為（成交市價－履約價）*1000股。",
+    "SourceFile": "cbas_qa.pptx",
+    "EmbeddingModel": "text-embedding-3-small",
+    "Status": "active",
+    "CreatedAt": "2026-05-05 15:42:10.417000",
+    "UpdatedAt": "2026-05-05 15:42:10.417000"
+  },
+  {
+    "FaqID": 12,
+    "Category": "【新手需知Q&A】",
+    "Question": "CBAS可以當沖嗎？",
+    "Answer": "CBAS不能當沖，但今天買入，次日可提解賣出(部分CB可能有提前履約罰金)。",
+    "SourceFile": "cbas_qa.pptx",
+    "EmbeddingModel": "text-embedding-3-small",
+    "Status": "active",
+    "CreatedAt": "2026-05-05 15:42:10.450000",
+    "UpdatedAt": "2026-05-05 15:42:10.450000"
+  },
+  {
+    "FaqID": 13,
+    "Category": "【新手需知Q&A】",
+    "Question": "CBAS到期可以續約嗎？",
+    "Answer": "需先確認CBAS選擇權到期日是根據“CB賣回日”而非“CB最後到期日”所設定。\u000b另外，並非每檔CB選擇權都一定可續約，需視資產交換固定收益端收取方（如銀行、票券商等等）是否願意承作，通常T2~T4或有擔保無發生重大事件可以續約，T5以上就需看資產交換固定收益端收取方（如銀行、票券商等等）是否願意承作。",
+    "SourceFile": "cbas_qa.pptx",
+    "EmbeddingModel": "text-embedding-3-small",
+    "Status": "active",
+    "CreatedAt": "2026-05-05 15:42:10.450000",
+    "UpdatedAt": "2026-05-05 15:42:10.450000"
+  },
+  {
+    "FaqID": 14,
+    "Category": null,
+    "Question": "【報價與額度】",
+    "Answer": "證券商在評估CB額度時，會因市場狀況、發行量、信用評等(TCRI) 等原因進行設定\n如您是交易新手，對額度不了解，建議您先 :\n1.  請先參考每週寄的報價表，或是登入官網看報價。報價表上有顯示的大部分有額度。\n2.  或在APP上，點選標的與買進後額度會顯示在下方，如無報價表示目前未對外報價，無額度。\n\n\n上述兩者請參考，不過實際狀況還是得看您庫存而定，無擔保TCRI 5級以上的標的信用風險較高，券商在這類標的額度會較少或沒有額度，如經評估開放這類標的，會優先提供給高庫存者。\n信用評等(TCRI)參考表\n圖片來源:TCRI 台灣企業信用風險指標_TEJ - TEJ台灣經濟新報",
+    "SourceFile": "cbas_qa.pptx",
+    "EmbeddingModel": "text-embedding-3-small",
+    "Status": "active",
+    "CreatedAt": "2026-05-05 15:42:10.450000",
+    "UpdatedAt": "2026-05-05 15:42:10.450000"
+  },
+  {
+    "FaqID": 15,
+    "Category": null,
+    "Question": "【續期】CBAS到期可以續約嗎？",
+    "Answer": "需先確認CBAS選擇權到期日是根據“CB賣回日”而非“CB最後到期日”所設定\n確認完第一步驟，但每檔CB選擇權都一定可續約，需視資產交換固定收益端收取方（如銀行、票券商等等）是否願意承作，我們約在選擇權到期日前2~4個禮拜評估是否續報次期報價\n通常T2~T4或有擔保無發生重大事件可以續約，T5以上就需看資產交換固定收益端收取方（如銀行、票券商等等）是否願意承作。",
+    "SourceFile": "cbas_qa.pptx",
+    "EmbeddingModel": "text-embedding-3-small",
+    "Status": "active",
+    "CreatedAt": "2026-05-05 15:42:10.463000",
+    "UpdatedAt": "2026-05-05 15:42:10.463000"
+  },
+  {
+    "FaqID": 16,
+    "Category": null,
+    "Question": "【創新版合格投資人】",
+    "Answer": "某些標的需簽署創新板風險預告書才能承作，舉例(無投資建議) :  錼創科技一KY創\n如無簽署可以去前往臨櫃簽署或是到統一E指發做更新，路徑 :  (附上圖片)",
+    "SourceFile": "cbas_qa.pptx",
+    "EmbeddingModel": "text-embedding-3-small",
+    "Status": "active",
+    "CreatedAt": "2026-05-05 15:42:10.463000",
+    "UpdatedAt": "2026-05-05 15:42:10.463000"
+  },
+  {
+    "FaqID": 17,
+    "Category": null,
+    "Question": "【實物履約】",
+    "Answer": "申請實物履約將可轉債(CB)拿回您手上(您支付履約價金)\n履約價金=履約交割日之履約價*履約單位*1000，履約價會隨著日期往後逐步往上墊高\u000b(我們於交割日自您授權扣款銀行帳戶成功扣得履約價金後，將CB匯撥至您開戶留存之證券帳戶)\n履約價公式請參考交易確認書\n後續您若選擇繼續持有該CB，請自行留意[CB到期日、CB最後交易日]。\n後續您如欲將該CB申請轉換成股票，需自行留意[可轉債申請轉換成股票之期限]，也請[自行]向[CB所在之證券商營業點]進行轉換作業申請(127存券領回代轉)。可轉債交付至您開戶留存集保帳戶後之各項作業與本單位無關(與開戶留存之證券帳戶所屬公司有關，請自行洽詢)\n可轉債交付至您開戶留存集保帳戶後之各項作業與本單位無關(與開戶留存之證券帳戶所屬公司有關，請自行洽詢)",
+    "SourceFile": "cbas_qa.pptx",
+    "EmbeddingModel": "text-embedding-3-small",
+    "Status": "active",
+    "CreatedAt": "2026-05-05 15:42:10.480000",
+    "UpdatedAt": "2026-05-05 15:42:10.480000"
+  },
+  {
+    "FaqID": 18,
+    "Category": null,
+    "Question": "【議價交易】",
+    "Answer": "申請議價交易，您匯撥CB給我們，承作CBAS，\n因券商每檔CB有額度限制與風險上的考量，若您手上有CB且想做議價交易，需請您先至 統一證券CBAS  LINE官網詢問",
+    "SourceFile": "cbas_qa.pptx",
+    "EmbeddingModel": "text-embedding-3-small",
+    "Status": "active",
+    "CreatedAt": "2026-05-05 15:42:10.480000",
+    "UpdatedAt": "2026-05-05 15:42:10.480000"
+  }
+]

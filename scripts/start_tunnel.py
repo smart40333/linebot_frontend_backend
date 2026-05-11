@@ -1,0 +1,133 @@
+"""Start a cloudflared tunnel for the LINE bot.
+
+Default formal-test hostname is https://bot.psccbas.com. The LINE Developer
+Console webhook URL should be:
+    https://bot.psccbas.com/webhook/line-bot
+
+If --hostname is empty, this falls back to a Cloudflare Quick Tunnel and prints
+the random https://*.trycloudflare.com URL for temporary dev testing.
+
+Usage:
+    python scripts/start_tunnel.py --port 8000 --hostname bot.psccbas.com
+    python scripts/start_tunnel.py --port 8000 --hostname ""
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+CF_CANDIDATES = [
+    Path(os.environ.get("LOCALAPPDATA", ""))
+    / "Microsoft/WinGet/Packages/Cloudflare.cloudflared_Microsoft.Winget.Source_8wekyb3d8bbwe/cloudflared.exe",
+    Path("C:/Program Files (x86)/cloudflared/cloudflared.exe"),
+    Path("C:/Program Files/cloudflared/cloudflared.exe"),
+]
+
+
+def find_cloudflared() -> Path:
+    for p in CF_CANDIDATES:
+        if p.is_file():
+            return p
+    raise FileNotFoundError(
+        "cloudflared.exe not found. Install with: winget install --id Cloudflare.cloudflared"
+    )
+
+
+URL_RX = re.compile(r"https://[a-z0-9-]+\.trycloudflare\.com", re.IGNORECASE)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--port", type=int, default=8000,
+                        help="Local port to tunnel (default 8000 = bot webhook).")
+    parser.add_argument("--hostname", default="bot.psccbas.com",
+                        help="Public hostname to route to the bot. Use empty string for a temporary quick tunnel.")
+    parser.add_argument("--log", type=Path, default=PROJECT_ROOT / "logs" / "cf_tunnel.log")
+    args = parser.parse_args()
+
+    cf = find_cloudflared()
+    args.log.parent.mkdir(parents=True, exist_ok=True)
+    log_f = args.log.open("w", encoding="utf-8")
+
+    hostname = (args.hostname or "").strip()
+    public_url: str | None = f"https://{hostname}" if hostname else None
+
+    print(f"[tunnel] cloudflared = {cf}")
+    print(f"[tunnel] tunneling   → http://localhost:{args.port}")
+    if public_url:
+        print(f"[tunnel] hostname    → {public_url}")
+        print(f"[tunnel] webhook     → {public_url}/webhook/line-bot")
+    print(f"[tunnel] log         → {args.log}")
+
+    # cloudflared writes connection info to STDERR. Merge to one stream we
+    # both watch (for the URL) and tee into the log file.
+    # NOTE: --protocol http2  →  bypass QUIC. Required when the corporate
+    # network blocks egress UDP/7844 (we saw this on the prod machine too).
+    cmd = [str(cf), "tunnel"]
+    if hostname:
+        cmd.extend(["--hostname", hostname])
+    cmd.extend([
+        "--url", f"http://localhost:{args.port}",
+        "--protocol", "http2",
+        "--no-autoupdate", "--logfile", str(args.log),
+    ])
+
+    proc = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        bufsize=1,
+    )
+
+    started = time.time()
+    if public_url:
+        (PROJECT_ROOT / "tunnel_url.txt").write_text(public_url, encoding="utf-8")
+        print("[tunnel] waiting for cloudflared connection …", flush=True)
+    else:
+        print("[tunnel] waiting for URL …", flush=True)
+
+    try:
+        for line in proc.stdout:  # type: ignore[arg-type]
+            log_f.write(line)
+            log_f.flush()
+            m = URL_RX.search(line)
+            if m and not public_url:
+                public_url = m.group(0)
+                print()
+                print("=" * 64)
+                print("  PUBLIC URL  :", public_url)
+                print("  WEBHOOK URL :", public_url + "/webhook/line-bot")
+                print("=" * 64)
+                print(flush=True)
+                # write to file for other scripts to pick up
+                (PROJECT_ROOT / "tunnel_url.txt").write_text(public_url, encoding="utf-8")
+            # bail if it cannot start within 60s
+            if not public_url and time.time() - started > 60:
+                print("[tunnel] timed out waiting for URL — see log", flush=True)
+                break
+        proc.wait()
+    except KeyboardInterrupt:
+        print("\n[tunnel] stopping…")
+        proc.terminate()
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+    finally:
+        log_f.close()
+    return proc.returncode or 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

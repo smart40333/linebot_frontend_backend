@@ -1,0 +1,2 @@
+ReviewDate,SourcePeriod,CustomerQuestion,ContextSummary,BotOrStaffAnswer,CorrectSource,SuggestedAnswer,OwnerEditedAnswer,Decision,Risk,Category,Keywords,Notes
+YYYY-MM-DD,YYYY-MM-DD~YYYY-MM-DD,"客戶原始問題（已遮罩）","意圖/是否綁定/相關標的/上下文","當時回答","Word/PPT/Admin/DB/Other","建議標準回答","Owner 編修後回答","approve|edit|reject|defer","low|medium|high","開戶|綁定|下單|額度|交割|履約|系統操作|其他","關鍵字1;關鍵字2","備註"

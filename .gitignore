@@ -1,0 +1,62 @@
+# Secrets / local configuration
+.env
+.env.*
+!.env.example
+*.secret
+*.key
+*.pem
+*.pfx
+*.p12
+
+# Python caches
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Logs / runtime output
+logs/
+*.log
+*.pid
+
+# Generated order/test CSV output
+csv/
+
+# Raw chat exports / legacy one-off monitor scripts may contain PII or old embedded credentials.
+learning_material/chats/
+ON_THE_WAY_105070/
+ON_THE_WAY_133008/
+
+# Temporary local files
+.tmp_*
+tmp/
+temp/
+
+# OS/editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Large/local artifacts
+*.sqlite
+*.sqlite3
+*.db
+*.bak
+*.backup
+*.pkl
+*.pickle
+
+# Local tunnel/cache artifacts
+.cloudflare/
+cloudflared.log
+tunnel_url.txt
