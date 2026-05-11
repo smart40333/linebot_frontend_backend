@@ -121,6 +121,13 @@ async def match_all_pending():
     return {"ok": True, "matched": matched, "count": len(matched)}
 
 
+@router.delete("/pending/by-id/{pending_id}")
+async def delete_pending_by_id(pending_id: int):
+    rc = await repo.pending_delete_by_id(pending_id)
+    await broadcaster.broadcast({"type": "pending"})
+    return {"ok": True, "rows_affected": rc, "pending_id": pending_id}
+
+
 @router.delete("/pending/{line_id}")
 async def delete_pending(line_id: str):
     rc = await repo.pending_delete(line_id)

@@ -242,6 +242,19 @@ async def pending_delete(line_id: str) -> int:
     return await run_blocking(_pending_delete, line_id)
 
 
+def _pending_delete_by_id(pending_id: int) -> int:
+    with connect() as conn:
+        cur = conn.cursor()
+        cur.execute("DELETE FROM dbo.Pending_Identify WHERE PendingID = ?", (pending_id,))
+        rc = cur.rowcount
+        conn.commit()
+        return rc
+
+
+async def pending_delete_by_id(pending_id: int) -> int:
+    return await run_blocking(_pending_delete_by_id, pending_id)
+
+
 def _pending_match_all() -> list[dict]:
     """Try to match every Pending_Identify row against LineID (CUSNAME + Email exact)
     and bind the LineID if exactly one unbound row matches. Returns successful matches."""
