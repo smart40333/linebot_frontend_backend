@@ -93,7 +93,7 @@ async def _emergency_push(line_id: str, task_id: int) -> None:
     try:
         await message_log.insert(
             line_id=line_id, cusid=None, cusname=None,
-            role="assistant", content=DEFAULT_FALLBACK_TEXT, task_id=task_id,
+            role="system", content=f"internal emergency fallback (not pushed to LINE): {DEFAULT_FALLBACK_TEXT}", task_id=task_id,
         )
         await task_repo.close(task_id, status="handoff")
     except Exception:
@@ -282,6 +282,7 @@ async def handle_user_message(
 
     log.info("classified line=%s intent=%s confidence=%s",
              line_id[:12], intent_result.intent, intent_result.confidence)
+    await task_repo.update(task_id, task_type=str(intent_result.intent.value))
 
     try:
         await dispatch(

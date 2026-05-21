@@ -46,6 +46,7 @@ temp/
 Thumbs.db
 .vscode/
 .idea/
+*.code-workspace
 
 # Large/local artifacts
 *.sqlite

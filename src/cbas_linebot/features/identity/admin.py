@@ -5,6 +5,8 @@ Mounted at /api/identity in admin_app.
 
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
@@ -149,7 +151,7 @@ async def save_push(req: PushReq):
 async def sync_now():
     """Manually trigger AS400 → SQL sync + pending retry."""
     await broadcaster.broadcast({"type": "feed", "ev": "SYNC", "what": "manual sync starting…"})
-    res = await sync.sync_from_as400(retry_pending=True)
+    res = await sync.sync_from_as400(retry_pending=True, trigger="manual")
     msg = (
         f"AS400 sync ✓ pulled={res.pulled} ins={res.inserted} "
         f"upd={res.updated} pending→bound={res.matched_pending} "
@@ -175,3 +177,9 @@ async def sync_status():
         "next_run": scheduler.next_run_time(),
         "schedule": "17:00 Asia/Taipei daily",
     }
+
+
+@router.get("/sync-dry-run-status")
+async def sync_dry_run_status():
+    """Read-only AS400/LineID/Pending comparison for Dashboard operators."""
+    return await asyncio.to_thread(sync.build_sync_dry_run_status)

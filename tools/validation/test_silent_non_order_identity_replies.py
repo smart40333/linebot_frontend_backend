@@ -240,6 +240,7 @@ async def test_faq_handler_logs_low_confidence_without_line_reply(monkeypatch):
     pushes: list[str] = []
     handoffs: list[str] = []
     assistant_logs: list[str] = []
+    system_logs: list[str] = []
 
     async def fake_search_faq(*args, **kwargs):
         return {"results": []}
@@ -257,6 +258,8 @@ async def test_faq_handler_logs_low_confidence_without_line_reply(monkeypatch):
     async def fake_msg_insert(**kwargs):
         if kwargs.get("role") == "assistant":
             assistant_logs.append(kwargs.get("content", ""))
+        if kwargs.get("role") == "system":
+            system_logs.append(kwargs.get("content", ""))
         return 1
 
     async def fake_update(*args, **kwargs):
@@ -282,7 +285,8 @@ async def test_faq_handler_logs_low_confidence_without_line_reply(monkeypatch):
     )
 
     assert pushes == []
-    assert assistant_logs == [faq_handler.HANDOFF_TEXT]
+    assert assistant_logs == []
+    assert system_logs == [f"internal FAQ draft (not pushed to LINE): {faq_handler.HANDOFF_TEXT}"]
     assert handoffs == ["FAQ low confidence top_score=None"]
 
 

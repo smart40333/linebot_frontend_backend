@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 from datetime import datetime
-from math import isfinite
+from pathlib import Path
+from typing import Callable
 
 from cbas_linebot.features.monitors.notifier import NotifyResult, send_power_automate
 from cbas_linebot.storage import db_as400, db_cbas, db_linebot
@@ -249,16 +250,88 @@ def _payload_for_105070(rows: list[dict], trade_date: str | None = None) -> dict
     }
 
 
+def _filename_for_133008(row: dict, trade_date: str) -> str:
+    code = str(row.get("StockCode") or "").strip()
+    cln = int(row.get("CLNTransferQty") or 0)
+    asw = int(row.get("ASWTransferQty") or 0)
+    if cln > 0 and asw > 0:
+        suffix = "CLN_ASW"
+    elif cln > 0:
+        suffix = "CLN"
+    elif asw > 0:
+        suffix = "ASW"
+    else:
+        suffix = "NO_STOCK"
+    return f"{trade_date}_{code}_{suffix}.txt" if code else f"{trade_date}_UNKNOWN_{suffix}.txt"
+
+
 def _file_names_for_133008(row: dict, trade_date: str) -> str:
     code = str(row.get("StockCode") or "").strip()
-    names = []
-    if int(row.get("CLNTransferQty") or 0) > 0:
-        names.append(f"{trade_date}_{code}_CLN.txt")
-    if int(row.get("ASWTransferQty") or 0) > 0:
-        names.append(f"{trade_date}_{code}_ASW.txt")
-    if not names and code:
-        names.append(f"{trade_date}_{code}.txt")
-    return "、".join(names)
+    if not code:
+        return ""
+    return _filename_for_133008(row, trade_date)
+
+
+def _default_outlook_sender(filename: str, attachment_path: str, subject: str, body: str, recipients: str) -> None:
+    """Send one 133008 attachment through local Outlook COM. Import COM lazily for test/Linux safety."""
+    import win32com.client  # type: ignore[import-not-found]
+
+    outlook = win32com.client.Dispatch("Outlook.Application")
+    mail = outlook.CreateItem(0)
+    mail.To = recipients
+    mail.Subject = subject
+    mail.Body = body
+    mail.Attachments.Add(attachment_path)
+    mail.Send()
+
+
+def send_133008_email_files(
+    rows: list[dict],
+    trade_date: str,
+    output_dir: str | None = None,
+    sender: Callable[[str, str, str, str, str], None] | None = None,
+) -> list[dict]:
+    """Write legacy 133008 transfer txt files and send them by Outlook email.
+
+    This restores the old ON_THE_WAY_133008 behavior inside the LineBot scheduler.
+    The function is only called from check_monitor() when notify=True and dry_run=False.
+    """
+    from cbas_linebot.core.config import settings
+
+    out_dir = Path(output_dir or settings.monitor_133008_output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    send = sender or _default_outlook_sender
+    recipients = settings.monitor_133008_email_recipients
+    subject = f"CBAS_提解_在途庫存新增_{trade_date}"
+    results: list[dict] = []
+
+    for row in rows:
+        code = str(row.get("StockCode") or "").strip()
+        filename = _filename_for_133008(row, trade_date)
+        path = out_dir / filename
+        transfer_lines = [str(x) for x in (row.get("TransferLines") or []) if str(x).strip()]
+        if not code or not transfer_lines:
+            results.append({
+                "ok": False,
+                "stock_code": code,
+                "filename": filename,
+                "path": str(path),
+                "error": "missing stock code or transfer lines",
+            })
+            continue
+        try:
+            path.write_text("\n".join(transfer_lines), encoding="utf-8")
+            send(
+                filename,
+                str(path),
+                subject,
+                f"請查收附件: {filename}",
+                recipients,
+            )
+            results.append({"ok": True, "stock_code": code, "filename": filename, "path": str(path), "error": ""})
+        except Exception as exc:
+            results.append({"ok": False, "stock_code": code, "filename": filename, "path": str(path), "error": str(exc)[:500]})
+    return results
 
 
 def _format_133008_item(row: dict, trade_date: str) -> str:
@@ -294,14 +367,19 @@ def _payload_for_133008(rows: list[dict], trade_date: str | None = None) -> dict
     }
 
 
+def _valid_monitor_rows(rows: list[dict]) -> list[dict]:
+    """Drop detector rows that cannot identify a concrete stock/event."""
+    return [r for r in rows if str(r.get("StockCode") or "").strip()]
+
+
 def check_monitor(monitor_code: str, notify: bool = False, dry_run: bool = True) -> dict:
     monitor_code = str(monitor_code).strip()
     trade_date = _today()
     if monitor_code == "105070":
-        rows = detect_105070()
+        rows = _valid_monitor_rows(detect_105070())
         payload_builder = _payload_for_105070
     elif monitor_code == "133008":
-        rows = detect_133008()
+        rows = _valid_monitor_rows(detect_133008())
         payload_builder = _payload_for_133008
     else:
         raise ValueError("monitor_code must be 105070 or 133008")
@@ -310,22 +388,45 @@ def check_monitor(monitor_code: str, notify: bool = False, dry_run: bool = True)
     new_rows = [r for r in rows if f"{trade_date}:{r['StockCode']}" not in notified]
     payload = payload_builder(new_rows, trade_date) if new_rows else payload_builder([], trade_date)
     result = None
-    if notify and new_rows:
-        result = send_power_automate(monitor_code, payload, dry_run=dry_run)
-        import json
-        payload_json = json.dumps(payload, ensure_ascii=False, default=str)
-        if not dry_run:
-            for row in new_rows:
-                event_key = f"{trade_date}:{row['StockCode']}"
-                _record_notification(
-                    monitor_code,
-                    event_key,
-                    trade_date,
-                    row.get("StockCode", ""),
-                    row.get("StockName", ""),
-                    payload_json,
-                    result,
-                )
+    email_results: list[dict] = []
+    if notify:
+        if new_rows:
+            if monitor_code == "133008" and not dry_run:
+                email_results = send_133008_email_files(new_rows, trade_date)
+                failed_email = [r for r in email_results if not r.get("ok")]
+                if failed_email:
+                    result = NotifyResult(
+                        ok=False,
+                        configured=True,
+                        error="133008 email failed before Teams send; Teams notification skipped to avoid duplicate Teams posts: "
+                        + "; ".join(str(r.get("error") or "unknown") for r in failed_email[:3]),
+                    )
+                else:
+                    result = send_power_automate(monitor_code, payload, dry_run=dry_run)
+            else:
+                result = send_power_automate(monitor_code, payload, dry_run=dry_run)
+            import json
+            payload_json = json.dumps(payload, ensure_ascii=False, default=str)
+            if not dry_run:
+                for row in new_rows:
+                    event_key = f"{trade_date}:{row['StockCode']}"
+                    _record_notification(
+                        monitor_code,
+                        event_key,
+                        trade_date,
+                        row.get("StockCode", ""),
+                        row.get("StockName", ""),
+                        payload_json,
+                        result,
+                    )
+        else:
+            result = NotifyResult(
+                ok=False,
+                dry_run=dry_run,
+                configured=True,
+                skipped=True,
+                error=f"no detected rows for {monitor_code}; Teams notification skipped",
+            )
     return {
         "monitor_code": monitor_code,
         "trade_date": trade_date,
@@ -336,5 +437,6 @@ def check_monitor(monitor_code: str, notify: bool = False, dry_run: bool = True)
         "notify_requested": notify,
         "dry_run": dry_run,
         "notify_result": result.__dict__ if result else None,
+        "email_results": email_results,
         "payload_preview": {k: v for k, v in payload.items() if k != "items"},
     }

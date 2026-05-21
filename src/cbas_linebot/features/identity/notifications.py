@@ -44,13 +44,11 @@ def _greeting_binding_status(bound: bool, cusname: str = "") -> str:
 
 def _greeting_pending_change(old_name: str, old_email: str, new_name: str, new_email: str) -> str:
     return (
-        "您先前已有一筆待驗證資料：\n"
-        f"姓名：{old_name or '（未填）'}\n"
-        f"Email：{old_email or '（未填）'}\n\n"
-        "您這次提供的新資料是：\n"
-        f"姓名：{new_name or '（未填）'}\n"
-        f"Email：{new_email or '（未填）'}\n\n"
-        "請問是否要改成這次的新資料？若要修改請回覆「是」，若不修改請回覆「否」。"
+        "您好，系統需與您的開戶留存 Email 進行身分交叉比對。\n\n"
+        f"[原提供比對] {old_email or '（未填）'}\n"
+        f"[新提供比對] {new_email or '（未填）'}\n\n"
+        "請問是否確認使用**[新提供比對]**的信箱來進行本次身分驗證？\n"
+        "確認使用新資料請回覆「是」，不更改請回覆「否」。"
     )
 
 
@@ -61,6 +59,20 @@ def _greeting_pending(name: str) -> str:
         f"{salute}已收到您的姓名與 Email。\n"
         "目前資料庫尚未比對到您的開戶資料，已轉由專人核對。\n"
         "驗證完成後會立即在此通知您綁定成功，請稍候。"
+    )
+
+
+def _greeting_missing_email(name: str) -> str:
+    return (
+        "您好，身分綁定需要同時提供「姓名」與「開戶 Email」。\n"
+        "目前只收到姓名，請再補傳您的開戶 Email。"
+    )
+
+
+def _greeting_missing_name(email: str) -> str:
+    return (
+        "您好，身分綁定需要同時提供「姓名」與「開戶 Email」。\n"
+        "目前只收到 Email，請再補傳您的姓名。"
     )
 
 
@@ -100,6 +112,26 @@ async def push_bind_pending(
     return await _push_and_log(
         line_id=line_id, cusid=None, cusname=name,
         text=_greeting_pending(name),
+    )
+
+
+async def push_missing_email(
+    *, line_id: str, name: str,
+) -> bool:
+    """Ask for Email when customer provided only a plausible name."""
+    return await _push_and_log(
+        line_id=line_id, cusid=None, cusname=name,
+        text=_greeting_missing_email(name),
+    )
+
+
+async def push_missing_name(
+    *, line_id: str, email: str,
+) -> bool:
+    """Ask for name when customer provided only an email address."""
+    return await _push_and_log(
+        line_id=line_id, cusid=None, cusname=None,
+        text=_greeting_missing_name(email),
     )
 
 

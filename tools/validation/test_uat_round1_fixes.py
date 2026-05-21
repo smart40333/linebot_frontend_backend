@@ -100,7 +100,7 @@ async def test_bug2_zhang_only_reply_updates_qty(monkeypatch):
 
     monkeypatch.setattr(order_repo, "find_by_code", fake_find)
     monkeypatch.setattr(order_repo, "fuzzy_search_cb", fake_fuzzy)
-    monkeypatch.setattr(order_handler, "_push_and_log", fake_push_log)
+    monkeypatch.setattr(order_handler, "_record_internal_reply", fake_push_log)
     monkeypatch.setattr(order_handler, "_save_pending_confirmation", fake_save)
     monkeypatch.setattr(task_repo, "update", fake_update)
 
@@ -148,7 +148,7 @@ async def test_bug2_full_resentence_updates_all_slots(monkeypatch):
 
     monkeypatch.setattr(order_repo, "find_by_code", fake_find)
     monkeypatch.setattr(order_repo, "fuzzy_search_cb", fake_fuzzy)
-    monkeypatch.setattr(order_handler, "_push_and_log", fake_push_log)
+    monkeypatch.setattr(order_handler, "_record_internal_reply", fake_push_log)
     monkeypatch.setattr(order_handler, "_save_pending_confirmation", fake_save)
     monkeypatch.setattr(task_repo, "update", fake_update)
 
@@ -287,7 +287,7 @@ async def test_bug3_already_bound_short_circuits(monkeypatch):
     assert any(p.startswith("already_bound:") for p in pushes)
     assert not any(p.startswith("pending:") for p in pushes)
     assert any(c == "BIND-DUP" for c, _ in fed)
-    assert any(p == "/internal/notify/unbound" for p, _ in fired), (
+    assert any(p == "/internal/notify/unbound/drop" for p, _ in fired), (
         "should signal admin to drop this LineID from the unbound queue"
     )
     assert (99, "done") in closes

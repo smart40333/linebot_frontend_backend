@@ -254,7 +254,7 @@ async def test_continue_confirmation_fuzzy_on_full_name(monkeypatch):
 
     monkeypatch.setattr(order_repo, "find_by_code", fake_find_by_code)
     monkeypatch.setattr(order_repo, "fuzzy_search_cb", fake_fuzzy)
-    monkeypatch.setattr(order_handler, "_push_and_log", fake_push_and_log)
+    monkeypatch.setattr(order_handler, "_record_internal_reply", fake_push_and_log)
     monkeypatch.setattr(order_handler, "_save_pending_confirmation",
                         fake_save_pending)
 
@@ -427,7 +427,7 @@ async def test_duplicate_webhook_short_circuits_before_side_effects(monkeypatch)
     assert calls["attach_context"] == 1, (
         "duplicate has no claim row to backfill"
     )
-    assert calls["task_update"] == 1, "duplicate must NOT update Task"
+    assert calls["task_update"] == 2, "duplicate must NOT update Task after first-pass bookkeeping"
 
 
 @pytest.mark.asyncio

@@ -28,7 +28,7 @@ async def scheduled_sync() -> None:
     """The actual job that fires at 17:00. Logs + broadcasts to dashboard."""
     log.info("Running scheduled AS400 sync")
     try:
-        res = await sync_from_as400(retry_pending=True)
+        res = await sync_from_as400(retry_pending=True, trigger="scheduled")
         msg = (
             f"AS400 sync ✓ pulled={res.pulled} ins={res.inserted} "
             f"upd={res.updated} pending→bound={res.matched_pending} "
@@ -113,10 +113,11 @@ def next_run_time() -> str | None:
 
 
 def next_run_times() -> dict[str, str | None]:
+    job_ids = ("as400_sync_daily", "cb_info_sync_daily")
     if not _scheduler or not _scheduler.running:
-        return {"as400_sync_daily": None, "cb_info_sync_daily": None}
+        return {job_id: None for job_id in job_ids}
     out: dict[str, str | None] = {}
-    for job_id in ("as400_sync_daily", "cb_info_sync_daily"):
+    for job_id in job_ids:
         job = _scheduler.get_job(job_id)
         out[job_id] = job.next_run_time.isoformat() if job and job.next_run_time else None
     return out

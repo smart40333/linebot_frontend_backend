@@ -19,6 +19,7 @@ class NotifyResult:
     error: str = ""
     dry_run: bool = False
     configured: bool = False
+    skipped: bool = False
 
 
 def _url_for(channel: str) -> str:
@@ -30,12 +31,34 @@ def _url_for(channel: str) -> str:
     return settings.teams_relay_url
 
 
+def _has_valid_monitor_items(payload: dict) -> bool:
+    """Return True only when payload has at least one non-empty monitor stock code."""
+    if not isinstance(payload, dict):
+        return False
+    items = payload.get("items")
+    if not isinstance(items, list) or not items:
+        return False
+    for item in items:
+        if isinstance(item, dict) and str(item.get("StockCode") or "").strip():
+            return True
+    return False
+
+
 def send_power_automate(channel: str, payload: dict, dry_run: bool = False) -> NotifyResult:
     """POST JSON to the configured Power Automate URL.
 
     Returns a structured result and never exposes the URL in messages/logs.
     """
     url = _url_for(channel)
+    code = (channel or "").strip()
+    if code in {"105070", "133008"} and not _has_valid_monitor_items(payload):
+        return NotifyResult(
+            ok=False,
+            dry_run=dry_run,
+            configured=bool(url),
+            skipped=True,
+            error=f"no detected rows for {code}; Teams notification skipped",
+        )
     if dry_run:
         return NotifyResult(ok=True, dry_run=True, configured=bool(url))
     if not url:

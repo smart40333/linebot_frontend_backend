@@ -2,9 +2,12 @@
 
 Classifier has already pre-extracted security_code / bs / quantity / price
 from the message. This handler:
-  1. If unbound → push a polite "請先綁定身分" message.
-  2. If slots complete → atomically write CSV + OrderLog (P0.2 — never overwrite).
-  3. If slots missing → push a request for the specific missing fields.
+  1. If unbound → records a polite "請先綁定身分" message for Admin review.
+  2. If slots complete → asks for final confirmation before CSV.
+  3. If slots missing → records the specific missing-field prompt for Admin review.
+
+Order responses are currently backend/Admin-only: exact text is saved to
+MessageLog + Task.last_bot_text, but not pushed to LINE while wording is tuned.
 
 P0.1 (audit 2026-05-06): if the LINE webhook resends the same `line_message_id`
 (rare but possible) we short-circuit by checking OrderLog and not re-writing.
@@ -20,9 +23,10 @@ from pathlib import Path
 
 from cbas_linebot.core.config import settings
 from cbas_linebot.features.order import repo
-from cbas_linebot.integrations import line_client
+from cbas_linebot.integrations import line_client  # imported for legacy tests; order responses do not call push_text
 from cbas_linebot.intents import IntentResult
 from cbas_linebot.storage.repos import message_log, task as task_repo
+
 
 log = logging.getLogger(__name__)
 
@@ -33,6 +37,120 @@ _RX_NAME_QTY_ORDER = re.compile(
 )
 _RX_EXPLICIT_SELL = re.compile(r"(?:賣|賣出|sell|\bS\b)", re.IGNORECASE)
 _RX_EXPLICIT_BUY = re.compile(r"(?:買|買進|buy|\bB\b)", re.IGNORECASE)
+_RX_CODE_PRICE_SIDE_QTY = re.compile(
+    r"^\s*(?P<code>\d{4,6})\s+(?P<price>\d+(?:\.\d+)?)\s*"
+    r"(?P<side>買進|買|賣出|賣|buy|sell|B|S)\s*"
+    r"(?P<qty>\d+)\s*(?:張)?\s*$",
+    re.IGNORECASE,
+)
+_RX_CODE_PRICE_SIDE_QTY_COMPACT = re.compile(
+    r"^\s*(?P<code>\d{4,6})\s*(?P<price>\d+(?:\.\d+)?)\s*"
+    r"(?P<side>買進|買|賣出|賣|buy|sell|B|S)\s*"
+    r"(?P<qty>\d+)\s*(?:張)?\s*$",
+    re.IGNORECASE,
+)
+_RX_SIDE_CODE_PRICE_STAR_QTY = re.compile(
+    r"^\s*(?P<side>買進|買|賣出|賣|buy|sell|B|S)\s+"
+    r"(?P<code>\d{4,6})\s+"
+    r"(?P<price>\d+(?:\.\d+)?)\s*[＊*xX]\s*"
+    r"(?P<qty>\d+)\s*(?:張)?\s*$",
+    re.IGNORECASE,
+)
+
+
+def build_orderish_intent(text: str, *, default_side: str = "") -> IntentResult | None:
+    """Deterministic pre-gate for fresh order-shaped text.
+
+    This is intentionally independent of the GPT-4o entrance classifier. It is
+    used before merging into an old pending order so a new order like
+    ``30882 10張`` cannot be misread as the old order's missing price, and a
+    complete new order during ``pending_confirmation`` supersedes the stale one.
+    """
+    from cbas_linebot.intents import Intent
+
+    raw = (text or "").strip()
+    if not raw:
+        return None
+
+    compact = (
+        _RX_SIDE_CODE_PRICE_STAR_QTY.match(raw)
+        or _RX_CODE_PRICE_SIDE_QTY_COMPACT.match(raw)
+        or _RX_CODE_PRICE_SIDE_QTY.match(raw)
+    )
+    if compact:
+        side_token = compact.group("side")
+        price_token = compact.group("price")
+        return IntentResult(
+            intent=Intent.ORDER,
+            confidence="high",
+            security_code=compact.group("code"),
+            bs="S" if _RX_EXPLICIT_SELL.search(side_token) else "B",
+            quantity=int(compact.group("qty")),
+            price=float(price_token) if "." in price_token else int(price_token),
+            summary="deterministic fresh compact order",
+        )
+
+    side = default_side if default_side in ("B", "S") else ""
+    if _RX_EXPLICIT_SELL.search(raw):
+        side = "S"
+    elif _RX_EXPLICIT_BUY.search(raw):
+        side = "B"
+
+    m_code = re.search(r"\b(\d{4,6})\b", raw)
+    m_qty = re.search(r"(\d+)\s*張", raw)
+    m_at = re.search(r"[@＠]\s*(\d+(?:\.\d+)?)", raw)
+
+    price: float = 0.0
+    if m_at:
+        price = float(m_at.group(1))
+    elif re.search(r"改\s*價|改到|到", raw):
+        # Correction semantics: use the final target price, not the first old
+        # price mentioned in text such as "120 改價 125".
+        no_qty = re.sub(r"\d+\s*張", " ", raw)
+        nums = re.findall(r"\d+(?:\.\d+)?", no_qty)
+        if nums:
+            price = float(nums[-1])
+    else:
+        no_code_qty = raw
+        if m_code:
+            no_code_qty = no_code_qty[:m_code.start()] + " " + no_code_qty[m_code.end():]
+        no_code_qty = re.sub(r"\d+\s*張", " ", no_code_qty)
+        nums = re.findall(r"\d+(?:\.\d+)?", no_code_qty)
+        if nums:
+            price = float(nums[-1])
+
+    qty = int(m_qty.group(1)) if m_qty else 0
+
+    name = raw
+    name = re.sub(r"^(?:我想|我要|想要|請幫我|幫我|麻煩)?\s*", "", name, flags=re.IGNORECASE)
+    name = re.sub(r"(?:買進|賣出|買|賣|buy|sell|\bB\b|\bS\b)", " ", name, flags=re.IGNORECASE)
+    name = re.sub(r"\b\d{4,6}\b", " ", name)
+    name = re.sub(r"\d+\s*張", " ", name)
+    name = re.sub(r"[@＠]\s*\d+(?:\.\d+)?", " ", name)
+    if price > 0:
+        name = re.sub(rf"(?<!\d){re.escape(str(int(price) if price.is_integer() else price))}(?!\d)", " ", name, count=1)
+    name = re.sub(r"(?:可轉債|轉債|公司債|CB|改\s*價|改到|到)", " ", name, flags=re.IGNORECASE)
+    name = re.sub(r"[\s，,。；;：:]+", " ", name).strip()
+
+    has_security = bool(m_code or name)
+    has_order_word = bool(_RX_EXPLICIT_BUY.search(raw) or _RX_EXPLICIT_SELL.search(raw))
+    has_slots = bool(qty > 0 or price > 0)
+    if not has_security or not (has_order_word or (m_code and has_slots) or (name and (has_order_word or qty > 0))):
+        return None
+
+    if not side and has_security and qty > 0:
+        side = "B"
+
+    return IntentResult(
+        intent=Intent.ORDER,
+        confidence="high",
+        security_code=m_code.group(1) if m_code else "",
+        security_name="" if m_code else name,
+        bs=side,
+        quantity=qty,
+        price=price,
+        summary="deterministic fresh order pre-gate",
+    )
 
 
 def normalize_order_intent(intent: IntentResult, text: str = "") -> IntentResult:
@@ -41,6 +159,24 @@ def normalize_order_intent(intent: IntentResult, text: str = "") -> IntentResult
 
     raw_text = (text or "").strip()
     bare = _RX_NAME_QTY_ORDER.match(raw_text)
+    code_price_side_qty = (
+        _RX_SIDE_CODE_PRICE_STAR_QTY.match(raw_text)
+        or _RX_CODE_PRICE_SIDE_QTY.match(raw_text)
+        or _RX_CODE_PRICE_SIDE_QTY_COMPACT.match(raw_text)
+    )
+
+    if code_price_side_qty and intent.intent != Intent.ORDER:
+        intent.intent = Intent.ORDER
+        intent.confidence = "medium"
+        intent.summary = intent.summary or "code + price-before-side order draft"
+
+    if code_price_side_qty:
+        intent.security_code = code_price_side_qty.group("code")
+        side_token = code_price_side_qty.group("side")
+        intent.bs = "S" if _RX_EXPLICIT_SELL.search(side_token) else "B"
+        intent.quantity = int(code_price_side_qty.group("qty"))
+        price_token = code_price_side_qty.group("price")
+        intent.price = float(price_token) if "." in price_token else int(price_token)
 
     if bare and intent.intent != Intent.ORDER:
         intent.intent = Intent.ORDER
@@ -371,12 +507,14 @@ async def _save_pending_confirmation(
                            summary=f"order awaiting CB confirmation ({len(candidates)} candidates)")
 
 
-async def _push_and_log(*, line_id: str, cusid: str | None, cusname: str | None,
-                       text: str, task_id: int) -> None:
-    try:
-        await line_client.push_text(line_id, text)
-    except Exception:
-        log.exception("LINE push failed")
+async def _record_internal_reply(*, line_id: str, cusid: str | None, cusname: str | None,
+                                 text: str, task_id: int) -> None:
+    """Record an order response for Admin/AI review without pushing to LINE.
+
+    Wayne decision 2026-05-21: while testing, order replies and CSV failures
+    stay backend/Admin-only because another middle-office system owns customer
+    notification. The bot's job is to generate correct CSV/audit logs.
+    """
     await message_log.insert(
         line_id=line_id, cusid=cusid, cusname=cusname,
         role="assistant", content=text, task_id=task_id,
@@ -396,9 +534,10 @@ async def handle(
     confirmed: bool = False,
 ) -> None:
     intent = normalize_order_intent(intent, text=text)
+    await task_repo.update(task_id, task_type="order")
 
     if not cusid:
-        await _push_and_log(line_id=line_id, cusid=None, cusname=cusname,
+        await _record_internal_reply(line_id=line_id, cusid=None, cusname=cusname,
                             text=PROMPT_NOT_BOUND, task_id=task_id)
         await task_repo.update(task_id, status="waiting_user",
                                summary="order: customer not bound — awaiting identity")
@@ -434,7 +573,7 @@ async def handle(
                 msg = _ask_choose(candidates, intent.bs, intent.quantity, intent.price)
             else:
                 msg = _ask_no_match(query)
-            await _push_and_log(line_id=line_id, cusid=cusid, cusname=cusname,
+            await _record_internal_reply(line_id=line_id, cusid=cusid, cusname=cusname,
                                 text=msg, task_id=task_id)
             if candidates:
                 await _save_pending_confirmation(
@@ -489,7 +628,7 @@ async def handle(
                     cb["name"], cb["code"], intent.bs, missing,
                     qty=intent.quantity, price=intent.price,
                 )
-                await _push_and_log(line_id=line_id, cusid=cusid, cusname=cusname,
+                await _record_internal_reply(line_id=line_id, cusid=cusid, cusname=cusname,
                                     text=msg, task_id=task_id)
                 await task_repo.update(
                     task_id, status="waiting_user",
@@ -498,7 +637,7 @@ async def handle(
                 )
             else:
                 msg = _ask_choose_target(candidates, intent.bs)
-                await _push_and_log(line_id=line_id, cusid=cusid, cusname=cusname,
+                await _record_internal_reply(line_id=line_id, cusid=cusid, cusname=cusname,
                                     text=msg, task_id=task_id)
                 await _save_pending_confirmation(
                     task_id=task_id, side=intent.bs,
@@ -508,7 +647,7 @@ async def handle(
                 )
             return
     if missing:
-        await _push_and_log(
+        await _record_internal_reply(
             line_id=line_id, cusid=cusid, cusname=cusname,
             text=_smart_missing_message(intent, missing), task_id=task_id,
         )
@@ -534,7 +673,7 @@ async def handle(
     if code and not confirmed:
         candidates = [{"code": code, "name": name or code}]
         msg = _ask_confirm_single(name or code, code, intent.bs, intent.quantity, intent.price)
-        await _push_and_log(line_id=line_id, cusid=cusid, cusname=cusname,
+        await _record_internal_reply(line_id=line_id, cusid=cusid, cusname=cusname,
                             text=msg, task_id=task_id)
         await _save_pending_confirmation(
             task_id=task_id, side=intent.bs,
@@ -589,13 +728,12 @@ async def handle(
         line_message_id=line_message_id,
     )
 
-    # P1.2 (audit 2026-05-06): on a successful CSV generation we DO NOT push a
-    # customer reply — the existing middle-office 委託/成交回報系統 owns the
-    # customer-facing notification. Only push when something went wrong on
-    # our side (CSV write failed) so the customer isn't left silent.
+    # Wayne decision 2026-05-21: even CSV failures remain Admin-only while the
+    # project is in testing. Another middle-office system owns customer-facing
+    # order notifications; this bot records the failure for Admin/AI review.
     if write_status != "generated":
         reply = "系統暫時無法處理您的委託，已通知後台同仁協助處理。"
-        await _push_and_log(
+        await _record_internal_reply(
             line_id=line_id, cusid=cusid, cusname=cusname,
             text=reply, task_id=task_id,
         )
@@ -650,9 +788,36 @@ async def continue_confirmation(
     low = raw.lower()
     reply_fields = _parse_code_qty_price_reply(raw)
 
+    # 0) Fresh-order pre-gate: a complete/new order-shaped message during an
+    # old confirmation supersedes the old pending state. Do this before fuzzy
+    # continuation so text like "我要賣辛耘 8張 55" does not inherit the old
+    # 宇瞻 quantity/price. Keep bare yes/no/numeric picks and same-candidate
+    # compact replies in the normal confirmation path.
+    fresh_intent = build_orderish_intent(raw, default_side="")
+    candidate_codes = {str(c.get("code") or "") for c in candidates}
+    if fresh_intent and (
+        fresh_intent.security_name
+        or (
+            fresh_intent.security_code
+            and fresh_intent.security_code not in candidate_codes
+            and (fresh_intent.quantity > 0 or fresh_intent.price > 0)
+        )
+    ):
+        await task_repo.update(
+            task_id,
+            state={},
+            summary="old order pending_confirmation superseded by fresh order-shaped message",
+        )
+        await handle(
+            intent=fresh_intent, line_id=line_id, text=text,
+            cusid=cusid, cusname=cusname, task_id=task_id,
+            line_message_id=line_message_id,
+        )
+        return
+
     # 1) explicit cancel
     if low in CONFIRM_NO_TOKENS:
-        await _push_and_log(
+        await _record_internal_reply(
             line_id=line_id, cusid=cusid, cusname=cusname,
             text="已取消這筆委託，需要重新下單請再傳一次完整資訊（例如：買 36913 8張 122.65）。",
             task_id=task_id,
@@ -679,7 +844,6 @@ async def continue_confirmation(
         cb = await repo.find_by_code(str(lookup_code))
         if cb:
             chosen = {"code": cb["code"], "name": cb["name"]}
-
     if chosen is not None and reply_fields:
         from cbas_linebot.intents import Intent
 
@@ -729,7 +893,7 @@ async def continue_confirmation(
                     new_candidates[0]["name"], new_candidates[0]["code"],
                     new_side, missing_now, qty=qty, price=price,
                 )
-                await _push_and_log(line_id=line_id, cusid=cusid, cusname=cusname,
+                await _record_internal_reply(line_id=line_id, cusid=cusid, cusname=cusname,
                                     text=msg, task_id=task_id)
                 from cbas_linebot.intents import Intent
                 slot_intent = IntentResult(
@@ -748,7 +912,7 @@ async def continue_confirmation(
                 new_candidates[0]["name"], new_candidates[0]["code"],
                 new_side, qty, price,
             )
-            await _push_and_log(line_id=line_id, cusid=cusid, cusname=cusname,
+            await _record_internal_reply(line_id=line_id, cusid=cusid, cusname=cusname,
                                 text=msg, task_id=task_id)
             await _save_pending_confirmation(
                 task_id=task_id, side=new_side, qty=qty, price=price,
@@ -758,7 +922,7 @@ async def continue_confirmation(
             return
         if len(new_candidates) > 1:
             msg = _ask_choose_target(new_candidates, new_side) if (qty <= 0 or price <= 0) else _ask_choose(new_candidates, new_side, qty, price)
-            await _push_and_log(line_id=line_id, cusid=cusid, cusname=cusname,
+            await _record_internal_reply(line_id=line_id, cusid=cusid, cusname=cusname,
                                 text=msg, task_id=task_id)
             await _save_pending_confirmation(
                 task_id=task_id, side=new_side, qty=qty, price=price,
@@ -793,7 +957,7 @@ async def continue_confirmation(
                     msg = _ask_choose(
                         candidates, new_side, new_qty, new_price,
                     )
-                await _push_and_log(line_id=line_id, cusid=cusid,
+                await _record_internal_reply(line_id=line_id, cusid=cusid,
                                     cusname=cusname, text=msg, task_id=task_id)
                 await _save_pending_confirmation(
                     task_id=task_id, side=new_side, qty=new_qty,
@@ -822,7 +986,7 @@ async def continue_confirmation(
             )
         else:
             msg = "請提供完整的證券代號（例如 36913）以繼續下單。"
-        await _push_and_log(line_id=line_id, cusid=cusid, cusname=cusname,
+        await _record_internal_reply(line_id=line_id, cusid=cusid, cusname=cusname,
                             text=msg, task_id=task_id)
         return
 
@@ -992,6 +1156,27 @@ async def continue_slot_fill(
     order = state.get("order") or {}
     missing = order.get("missing_fields", []) or []
 
+    # 0) Fresh-order pre-gate before slot merging. This prevents a stale
+    # pending_slot_fill that is missing price from turning a new CB code in
+    # "30882 10張" into the old order's price.
+    fresh_intent = build_orderish_intent(text, default_side="")
+    if fresh_intent:
+        old_code = str(order.get("security_code") or "")
+        old_name = str(order.get("security_name") or "")
+        new_security = fresh_intent.security_code or fresh_intent.security_name
+        if new_security and new_security not in {old_code, old_name}:
+            await task_repo.update(
+                task_id,
+                state={},
+                summary="old order pending_slot_fill superseded by fresh order-shaped message",
+            )
+            await handle(
+                intent=fresh_intent, line_id=line_id, text=text,
+                cusid=cusid, cusname=cusname, task_id=task_id,
+                line_message_id=line_message_id,
+            )
+            return
+
     # 1) Cheap regex on the raw reply.
     new_fields = _parse_isolated_slots(text, missing)
 
@@ -1012,7 +1197,7 @@ async def continue_slot_fill(
 
     if not new_fields:
         # Couldn't pull anything useful — re-ask with the same missing list.
-        await _push_and_log(
+        await _record_internal_reply(
             line_id=line_id, cusid=cusid, cusname=cusname,
             text=_missing_message(missing), task_id=task_id,
         )

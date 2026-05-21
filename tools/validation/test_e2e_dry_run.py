@@ -271,7 +271,7 @@ async def test_A_duplicate_line_retry_zero_side_effects(monkeypatch, tmp_path):
     assert len(classify_calls) == 1, "classifier ran for duplicate"
     assert len(dispatch_calls) == 1, "dispatcher ran for duplicate"
     assert len(store.tasks_created) == 1, "task created for duplicate"
-    assert len(store.task_updates) == 1, "task updated for duplicate"
+    assert len(store.task_updates) == 2, "task updated for duplicate"
     assert len(store.pushes) == 0, "duplicate triggered an outbound push"
 
 
@@ -638,7 +638,7 @@ async def test_D_new_name_replaces_candidates(monkeypatch, tmp_path):
 
     monkeypatch.setattr(order_repo, "find_by_code", fake_find)
     monkeypatch.setattr(order_repo, "fuzzy_search_cb", fake_fuzzy)
-    monkeypatch.setattr(order_handler, "_push_and_log", fake_push_log)
+    monkeypatch.setattr(order_handler, "_record_internal_reply", fake_push_log)
     monkeypatch.setattr(order_handler, "_save_pending_confirmation", fake_save)
     monkeypatch.setattr(task_repo, "update", fake_u)
 
@@ -872,7 +872,7 @@ def test_G_env_check_has_cb_info_freshness_function():
     import importlib.util
     spec = importlib.util.spec_from_file_location(
         "_envcheck",
-        Path(__file__).resolve().parents[1] / "scripts" / "env_check.py",
+        Path(__file__).resolve().parents[2] / "scripts" / "env_check.py",
     )
     mod = importlib.util.module_from_spec(spec)
     # The module imports project deps lazily inside each function;

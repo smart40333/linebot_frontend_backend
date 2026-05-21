@@ -40,6 +40,9 @@ class Settings(BaseSettings):
     openai_base_url: str = "https://api.openai.com/v1"
     openai_chat_model: str = "gpt-4o"
     openai_cheap_model: str = "gpt-4o-mini"
+    # Identity binding is high-friction and should not share the weakest/cheap
+    # router by default. Override with OPENAI_IDENTITY_MODEL in .env if needed.
+    openai_identity_model: str = "gpt-4.1-mini"
     openai_embedding_model: str = "text-embedding-3-small"
 
     # MSSQL — bot-owned. NOTE: user / password come from .env only.
@@ -69,6 +72,14 @@ class Settings(BaseSettings):
     teams_relay_url: str = ""
     teams_133008_url: str = ""
     teams_105070_url: str = ""
+
+    # 133008 on-the-way inventory email output. Recipients may be overridden by .env.
+    monitor_133008_output_dir: str = r"C:\Py_Project\ON_THE_WAY\output_files"
+    monitor_133008_email_recipients: str = (
+        "YITAN9593@uni-psg.com;P5480@uni-psg.com;FISH.CHOU@uni-psg.com;"
+        "nate.wang@uni-psg.com;chantal.chu@uni-psg.com;kmjui.tsai@uni-psg.com;"
+        "vanassa@uni-psg.com;IRENEHUANG@uni-psg.com;MEILAN@uni-psg.com;"
+    )
 
     # Agent
     agent_max_tool_loops: int = 6

@@ -110,6 +110,7 @@ async def run_once_if_in_window() -> dict:
                 "detected_count": result.get("detected_count"),
                 "new_count": result.get("new_count"),
                 "notify_result": result.get("notify_result"),
+                "email_results": result.get("email_results", []),
             })
         _last_status["last_results"] = results
         _last_status["last_error"] = ""

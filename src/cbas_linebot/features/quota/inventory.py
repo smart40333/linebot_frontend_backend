@@ -35,6 +35,7 @@ GUARANTEE_KEYWORDS = (
     "GUARANTEED",
     "GTD",
 )
+SECURITY_CODE_RE = re.compile(r"^[A-Z0-9]{4,10}$")
 
 
 def _clean(value: Any) -> Any:
@@ -182,6 +183,91 @@ def _policy_remaining(policy: dict) -> int:
     return max(0, _to_int(limit_qty) - _to_int(policy.get("StorQty")))
 
 
+def _is_security_code(value: str) -> bool:
+    return bool(SECURITY_CODE_RE.fullmatch((value or "").strip().upper()))
+
+
+def _search_security_candidates_from_linebot(raw: str) -> list[dict]:
+    """Resolve admin-entered code/name using local CB_Info before AS/400 calls.
+
+    AS/400 ASTCRI lookup expects a security code. Passing Chinese names like
+    ``凌航二`` into the parameterized SUBSTR(...)=? predicate can trigger IBM i
+    ODBC conversion errors, so names must be resolved against SQL Server first.
+    Partial names can match multiple CBs, so callers must not silently pick one.
+    """
+    q = (raw or "").strip()
+    if not q:
+        return []
+    pat = f"%{q}%"
+    with db_linebot.connect() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            SELECT TOP 10 CodeKey AS SecurityCode,
+                   CAST([名稱] AS NVARCHAR(200)) AS SecurityName
+            FROM dbo.CB_Info
+            WHERE CodeKey = ? OR CAST([名稱] AS NVARCHAR(200)) = ?
+            ORDER BY CodeKey
+            """,
+            (q, q),
+        )
+        rows = cur.fetchall()
+        if not rows:
+            cur.execute(
+                """
+                SELECT TOP 10 CodeKey AS SecurityCode,
+                       CAST([名稱] AS NVARCHAR(200)) AS SecurityName
+                FROM dbo.CB_Info
+                WHERE CodeKey LIKE ? OR CAST([名稱] AS NVARCHAR(200)) LIKE ?
+                ORDER BY
+                    CASE WHEN CodeKey LIKE ? THEN 0 ELSE 1 END,
+                    CodeKey
+                """,
+                (pat, pat, f"{q}%"),
+            )
+            rows = cur.fetchall()
+    return [
+        {
+            "code": str(row[0] or "").strip().upper(),
+            "name": str(row[1] or "").strip(),
+        }
+        for row in rows
+        if str(row[0] or "").strip()
+    ]
+
+
+def _resolve_security_code_from_linebot(raw: str) -> dict | None:
+    candidates = _search_security_candidates_from_linebot(raw)
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def _resolve_requested_security_code(security_code: str) -> dict:
+    raw = (security_code or "").strip()
+    normalized = raw.upper()
+    if not raw:
+        return {"code": "", "name": "", "input": "", "resolved": False, "ambiguous": False, "candidates": []}
+    if _is_security_code(normalized):
+        return {"code": normalized, "name": "", "input": raw, "resolved": True, "ambiguous": False, "candidates": []}
+    candidates = _search_security_candidates_from_linebot(raw)
+    if len(candidates) == 1 and candidates[0].get("code"):
+        return {
+            "code": str(candidates[0].get("code") or "").strip().upper(),
+            "name": str(candidates[0].get("name") or "").strip(),
+            "input": raw,
+            "resolved": True,
+            "ambiguous": False,
+            "candidates": candidates,
+        }
+    return {
+        "code": "",
+        "name": "",
+        "input": raw,
+        "resolved": False,
+        "ambiguous": len(candidates) > 1,
+        "candidates": candidates,
+    }
+
+
 def _fetch_cmoney_guarantee_map(codes: list[str]) -> dict[str, dict]:
     clean_codes = sorted({str(c or "").strip().upper() for c in codes if str(c or "").strip()})
     if not clean_codes:
@@ -287,7 +373,7 @@ def _build_quota_distribution(holdings: list[dict]) -> dict:
 
 def _fetch_security_tcri(cur, security_code: str) -> dict | None:
     code = (security_code or "").strip().upper()
-    if not code:
+    if not code or not _is_security_code(code):
         return None
     sql = """
         SELECT
@@ -411,7 +497,8 @@ def fetch_customer_inventory(cusid: str, security_code: str = "") -> dict:
     If security_code is provided, also returns quota_decision for that target.
     """
     cusid = (cusid or "").strip().upper()
-    security_code = (security_code or "").strip().upper()
+    requested_security = _resolve_requested_security_code(security_code)
+    security_code = requested_security["code"]
     if not cusid:
         return {
             "cusid": "",
@@ -480,6 +567,11 @@ def fetch_customer_inventory(cusid: str, security_code: str = "") -> dict:
     return {
         "cusid": cusid,
         "requested_security_code": security_code,
+        "requested_security_input": requested_security["input"],
+        "requested_security_name": requested_security["name"],
+        "requested_security_resolved": requested_security["resolved"],
+        "requested_security_ambiguous": requested_security["ambiguous"],
+        "requested_security_candidates": requested_security["candidates"],
         "source_status": "connected",
         "source_table": "FSPFLIB.ASPROD",
         "formula_status": "implemented_tcri_cumulative_mix_v2",

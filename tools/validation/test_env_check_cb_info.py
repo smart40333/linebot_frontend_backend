@@ -22,7 +22,7 @@ import pytest
 def _load_env_check():
     spec = importlib.util.spec_from_file_location(
         "_envcheck",
-        Path(__file__).resolve().parents[1] / "scripts" / "env_check.py",
+        Path(__file__).resolve().parents[2] / "scripts" / "env_check.py",
     )
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)  # type: ignore[union-attr]

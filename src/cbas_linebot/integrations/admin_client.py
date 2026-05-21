@@ -50,6 +50,11 @@ def notify_unbound(line_id: str, display_name: str = "") -> None:
     fire("/internal/notify/unbound", {"line_id": line_id, "display_name": display_name})
 
 
+def drop_unbound(line_id: str) -> None:
+    """Remove a LineID from the Admin dashboard unbound queue."""
+    fire("/internal/notify/unbound/drop", {"line_id": line_id})
+
+
 def notify_pending(summary: str = "") -> None:
     fire("/internal/notify/pending", {"summary": summary})
 

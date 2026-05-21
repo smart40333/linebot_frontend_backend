@@ -18,7 +18,7 @@ def _load_preflight():
     import sys
     spec = importlib.util.spec_from_file_location(
         "_uat_preflight",
-        Path(__file__).resolve().parents[1] / "scripts" / "uat_preflight.py",
+        Path(__file__).resolve().parents[2] / "scripts" / "uat_preflight.py",
     )
     mod = importlib.util.module_from_spec(spec)
     # Register before exec so @dataclass can resolve cls.__module__.
@@ -29,7 +29,7 @@ def _load_preflight():
 
 def _good_settings(**override) -> SimpleNamespace:
     """Baseline settings that, by themselves, produce verdict=GO/WARN."""
-    project = Path(__file__).resolve().parents[1]
+    project = Path(__file__).resolve().parents[2]
     base = dict(
         csv_output_path=str(project / "csv" / "uat"),
         line_verify_signature=True,
@@ -55,7 +55,7 @@ def _verdict_for(rows, mod):
 
 def test_csv_path_root_is_nogo():
     mod = _load_preflight()
-    project = Path(__file__).resolve().parents[1]
+    project = Path(__file__).resolve().parents[2]
     s = _good_settings(csv_output_path=str(project / "csv"))
     rows = mod.run_checks(s, env={})
     csv_row = next(r for r in rows if r.label == "csv_output_path")
@@ -66,7 +66,7 @@ def test_csv_path_root_is_nogo():
 
 def test_csv_path_uat_subfolder_is_go():
     mod = _load_preflight()
-    project = Path(__file__).resolve().parents[1]
+    project = Path(__file__).resolve().parents[2]
     s = _good_settings(csv_output_path=str(project / "csv" / "uat"))
     rows = mod.run_checks(s, env={})
     csv_row = next(r for r in rows if r.label == "csv_output_path")
@@ -75,7 +75,7 @@ def test_csv_path_uat_subfolder_is_go():
 
 def test_csv_path_without_marker_is_nogo():
     mod = _load_preflight()
-    project = Path(__file__).resolve().parents[1]
+    project = Path(__file__).resolve().parents[2]
     s = _good_settings(csv_output_path=str(project / "elsewhere"))
     rows = mod.run_checks(s, env={})
     csv_row = next(r for r in rows if r.label == "csv_output_path")

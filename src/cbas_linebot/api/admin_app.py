@@ -127,6 +127,19 @@ async def notify_unbound(req: NotifyReq):
     return {"ok": True}
 
 
+@app.post("/internal/notify/unbound/drop")
+async def drop_unbound(req: NotifyReq):
+    """Remove a LINE user from the in-memory unbound queue after bind/block."""
+    if req.line_id:
+        unbound_ring.remove(req.line_id)
+        await broadcaster.broadcast({"type": "unbound"})
+        await broadcaster.broadcast({
+            "type": "feed", "ev": "UNBOUND-DROP",
+            "what": f"{req.line_id[:16]}… removed".strip(),
+        })
+    return {"ok": True}
+
+
 @app.post("/internal/notify/pending")
 async def notify_pending(req: NotifyReq):
     await broadcaster.broadcast({"type": "pending"})

@@ -123,6 +123,7 @@ def _update(
     state: dict | None = None,
     last_user_text: str | None = None,
     last_bot_text: str | None = None,
+    task_type: str | None = None,
 ) -> None:
     """Update an in-progress task. Rejects terminal statuses (use close())."""
     if status is not None and status not in IN_PROGRESS_STATUSES:
@@ -148,6 +149,9 @@ def _update(
     if last_bot_text is not None:
         sets.append("LastBotText = ?")
         params.append(last_bot_text)
+    if task_type is not None:
+        sets.append("TaskType = ?")
+        params.append(task_type)
     if not sets:
         return
     sets.append("UpdatedAt = GETDATE()")
@@ -187,3 +191,42 @@ def _close(task_id: int, status: str = "done") -> None:
 
 async def close(task_id: int, status: str = "done") -> None:
     return await run_blocking(_close, task_id, status)
+
+
+def _cleanup_stale_order_pending_states() -> int:
+    """Close in-progress order pending states at the daily 14:00 boundary.
+
+    CBAS order messages are independent trading-day events. A pending order from
+    today/yesterday must not wait for a later message and accidentally merge it
+    as a missing price/quantity/confirmation.
+    """
+    with connect() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            """
+            UPDATE dbo.Task
+            SET Status = 'cancelled',
+                ClosedAt = GETDATE(),
+                UpdatedAt = GETDATE(),
+                Summary = CONCAT(
+                    COALESCE(NULLIF(Summary, ''), 'order pending state'),
+                    ' | auto-cancelled by daily 14:00 order pending cleanup'
+                )
+            WHERE Status IN ('active', 'waiting_user')
+              AND ClosedAt IS NULL
+              AND StateJson IS NOT NULL
+              AND (
+                    StateJson LIKE '%"pending_slot_fill": true%'
+                 OR StateJson LIKE '%"pending_slot_fill":true%'
+                 OR StateJson LIKE '%"pending_confirmation": true%'
+                 OR StateJson LIKE '%"pending_confirmation":true%'
+              )
+            """
+        )
+        count = int(cur.rowcount or 0)
+        conn.commit()
+        return count
+
+
+async def cleanup_stale_order_pending_states() -> int:
+    return await run_blocking(_cleanup_stale_order_pending_states)

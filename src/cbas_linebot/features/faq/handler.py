@@ -38,17 +38,17 @@ HANDOFF_TEXT = (
 )
 
 
-async def _push(*, line_id: str, cusid: str | None, cusname: str | None,
-                text: str, task_id: int, status: str) -> None:
-    """Record the original FAQ reply internally without pushing LINE.
+async def _record_internal_reply(*, line_id: str, cusid: str | None, cusname: str | None,
+                                 text: str, task_id: int, status: str) -> None:
+    """Record would-have FAQ text internally without pushing LINE.
 
-    Business rule 2026-05-11: FAQ/system-help is not order-trading or identity
-    verification, so LINE Bot must stay silent even when approved FAQ exists;
-    keep the would-have-replied text in backend logs for audit/learning.
+    Silent LLM/FAQ drafts are not real customer-facing assistant replies. Store
+    them as system audit rows so FAQ learning does not treat them as human/OA
+    answers.
     """
     await message_log.insert(
         line_id=line_id, cusid=cusid, cusname=cusname,
-        role="assistant", content=text, task_id=task_id,
+        role="system", content=f"internal FAQ draft (not pushed to LINE): {text}", task_id=task_id,
     )
     await task_repo.update(task_id, last_bot_text=text)
     await task_repo.close(task_id, status=status)
@@ -90,7 +90,7 @@ async def handle(
     top = (faq_res.get("results") or [None])[0]
     if top and top["score"] >= THRESHOLD_FAQ:
         answer = await _phrase_answer(text, top["question"], top["answer"])
-        await _push(line_id=line_id, cusid=cusid, cusname=cusname,
+        await _record_internal_reply(line_id=line_id, cusid=cusid, cusname=cusname,
                     text=answer, task_id=task_id, status="done")
         return
 
@@ -101,7 +101,7 @@ async def handle(
     if keyword_rows:
         row = keyword_rows[0]
         answer = await _phrase_answer(text, row["Question"], row["Answer"])
-        await _push(line_id=line_id, cusid=cusid, cusname=cusname,
+        await _record_internal_reply(line_id=line_id, cusid=cusid, cusname=cusname,
                     text=answer, task_id=task_id, status="done")
         return
 
@@ -111,5 +111,5 @@ async def handle(
         task_id=task_id, line_id=line_id, cusid=cusid,
         reason=f"FAQ low confidence top_score={top_score}",
     )
-    await _push(line_id=line_id, cusid=cusid, cusname=cusname,
+    await _record_internal_reply(line_id=line_id, cusid=cusid, cusname=cusname,
                 text=HANDOFF_TEXT, task_id=task_id, status="handoff")

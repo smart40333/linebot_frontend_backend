@@ -32,14 +32,72 @@ from cbas_linebot.storage.repos import llm_run, message_log, task as task_repo
 log = logging.getLogger(__name__)
 
 EMAIL_RX = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-PROMPT_VERSION = "identity_classifier_v1"
+PROMPT_VERSION = "identity_classifier_v2"
 
 _YES_TOKENS = {"是", "對", "好", "好啊", "可以", "沒錯", "確認", "要", "改", "修改", "yes", "y", "ok"}
 _NO_TOKENS = {"否", "不是", "不", "不要", "不用", "不改", "先不要", "取消", "no", "n"}
+_ACK_ONLY_TOKENS = {
+    "好", "好的", "好喔", "好哦", "好啊", "收到", "了解", "瞭解", "知道", "明白",
+    "謝謝", "感謝", "ok", "okay", "thanks", "thankyou",
+}
 
 
 def _norm(text: str) -> str:
     return re.sub(r"[\s，。！？!?,.、]+", "", (text or "").strip()).lower()
+
+
+def is_ack_only(text: str) -> bool:
+    """Return True for short acknowledgements that are never identity data."""
+    return _norm(text) in _ACK_ONLY_TOKENS
+
+
+def _is_question_or_email_discussion(text: str) -> bool:
+    s = (text or "").strip().lower()
+    if not s:
+        return False
+    if any(mark in s for mark in ("?", "？", "嗎", "呢", "怎麼", "如何", "可不可以", "能不能")):
+        return True
+    # Mentioning the word email/mail without an actual address is discussion,
+    # not identity data. E.g. "那我寄email嗎?" must not start binding.
+    if ("email" in s or "mail" in s or "信箱" in s or "郵件" in s) and not EMAIL_RX.search(s):
+        return True
+    return False
+
+
+def extract_name_only_identity_attempt(text: str) -> str:
+    """Return a plausible submitted name when the message has name only.
+
+    This deliberately rejects questions/email discussions/orders. It exists so
+    "您好，我是蕭清月" asks for Email instead of being queued as complete
+    identity, while "那我寄email嗎?" is left to FAQ/unclear handling.
+    """
+    raw = (text or "").strip()
+    if not raw or is_ack_only(raw) or EMAIL_RX.search(raw) or _is_question_or_email_discussion(raw):
+        return ""
+    if any(k in raw for k in ("買", "賣", "下單", "額度", "交割", "綁定了嗎", "驗證了嗎")):
+        return ""
+
+    s = raw
+    s = re.sub(r"^(?:您好|你好|哈囉|嗨|hi|hello)[，,。\s]*", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"^(?:我是|我叫|姓名(?:是|：|:)?|名字(?:是|：|:)?)\s*", "", s)
+    s = s.strip(" ，,。；;：:")
+    if re.fullmatch(r"[\u4e00-\u9fff]{2,5}", s):
+        return s
+    return ""
+
+
+def extract_email_only_identity_attempt(text: str) -> str:
+    """Return an email only when it is a real address and not a question."""
+    raw = (text or "").strip()
+    if _is_question_or_email_discussion(raw):
+        return ""
+    m = EMAIL_RX.search(raw)
+    if not m:
+        return ""
+    # If text has obvious Chinese name plus email, this is not email-only.
+    if extract_name_only_identity_attempt(EMAIL_RX.sub(" ", raw)):
+        return ""
+    return m.group(0)
 
 
 def looks_like_binding_status_query(text: str) -> bool:
@@ -60,10 +118,11 @@ def _is_no(text: str) -> bool:
     return _norm(text) in _NO_TOKENS
 
 CLASSIFIER_SYSTEM = """\
-You are a binary classifier. Given a single LINE chat message from a customer,
-decide whether the customer is providing personal identity information for
-account verification — specifically a real-person Chinese / English name AND
-an email address.
+You are a strict binary classifier for CBAS LINE Bot identity binding.
+
+The customer must provide BOTH:
+1. a plausible real-person name, and
+2. a complete email address.
 
 Output STRICT JSON only, with these keys:
   is_identity: boolean
@@ -71,9 +130,15 @@ Output STRICT JSON only, with these keys:
   email:       string  (extracted email; "" if not present)
 
 Rules:
-- Set is_identity=true ONLY if BOTH a plausible person-name AND an email appear.
-- If the message looks like a question, complaint, order, or anything else,
-  set is_identity=false and leave name/email empty.
+- Set is_identity=true ONLY when BOTH name AND complete email address appear in
+  the same message.
+- A name-only self-introduction is NOT complete identity; return
+  is_identity=false with extracted name only when a clear name is present.
+- A message that merely mentions email/mail, such as "那我寄email嗎?", is a
+  question/discussion, NOT identity data; return is_identity=false with empty
+  name/email unless a real address is present.
+- If the message looks like a question, complaint, order, quota/settlement
+  request, or anything else, set is_identity=false.
 - Do not infer or invent. If unsure, return false.
 
 Return JSON only — no commentary, no markdown.
@@ -88,7 +153,54 @@ class Classification:
     raw_output: dict
 
 
+def _clean_identity_name(candidate: str) -> str:
+    """Normalize a possible name extracted from name+email identity text."""
+    s = EMAIL_RX.sub(" ", candidate or "")
+    s = re.sub(r"^(?:\s*\d+[\.、)]\s*)", "", s)
+    s = re.sub(r"(?:姓名|名字|客戶姓名)\s*(?:是|：|:)?", "", s)
+    s = re.sub(r"^(?:您好|你好|哈囉|嗨|hi|hello)[，,。\s]*", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"^(?:我是|我叫)\s*", "", s)
+    s = re.sub(r"(?:email|e-mail|mail|信箱|郵件)\s*(?:是|：|:)?", " ", s, flags=re.IGNORECASE)
+    s = re.sub(r"(?:是|否|yes|no|y|n|同意|不同意|簡答|問題|回答)", " ", s, flags=re.IGNORECASE)
+    s = re.sub(r"[\s，,。；;：:、]+", " ", s).strip()
+    m = re.search(r"[\u4e00-\u9fff]{2,5}", s)
+    return m.group(0) if m else ""
+
+
+def extract_complete_identity_attempt(text: str) -> tuple[str, str] | None:
+    """Extract a complete deterministic identity attempt from text.
+
+    Wayne's current rule: do not treat arbitrary name-only text as identity.
+    Only enter identity binding when the message contains a real email address;
+    the literal word "email" without an address is discussion/question text.
+    Supports one-line and LINE greeting list-style replies containing name,
+    email, and yes/no answers.
+    """
+    raw = (text or "").strip()
+    if not raw or is_ack_only(raw) or _is_question_or_email_discussion(raw):
+        return None
+    email_match = EMAIL_RX.search(raw)
+    if not email_match:
+        return None
+    email = email_match.group(0)
+    lines = [ln.strip() for ln in re.split(r"[\r\n]+", raw) if ln.strip()]
+    name = ""
+    for line in lines:
+        if EMAIL_RX.search(line):
+            continue
+        if "姓名" in line or "名字" in line or re.search(r"[\u4e00-\u9fff]{2,5}", line):
+            name = _clean_identity_name(line)
+            if name:
+                break
+    if not name:
+        name = _clean_identity_name(raw)
+    if not name:
+        return None
+    return name, email
+
+
 async def classify_identity_text(
+
     text: str, *, line_id: str | None = None,
 ) -> Classification:
     """Single LLM call to classify a message as identity / not."""
@@ -100,7 +212,7 @@ async def classify_identity_text(
                 {"role": "system", "content": CLASSIFIER_SYSTEM},
                 {"role": "user", "content": text or ""},
             ],
-            model=settings.openai_cheap_model,
+            model=settings.openai_identity_model,
             temperature=0,
             response_format={"type": "json_object"},
         )
@@ -116,9 +228,13 @@ async def classify_identity_text(
             email=str(data.get("email") or "").strip(),
             raw_output=data,
         )
-        # Defensive: even if the model says yes, require email to match
-        # an email-shaped string. Drops obvious hallucinations.
-        if out.is_identity and not EMAIL_RX.fullmatch(out.email):
+        # Defensive: even if the model says yes, require a plausible name and an
+        # email-shaped string. Also block question/email-discussion wording.
+        if out.is_identity and (
+            not out.name
+            or not EMAIL_RX.fullmatch(out.email)
+            or _is_question_or_email_discussion(text)
+        ):
             out = Classification(
                 is_identity=False, name=out.name, email=out.email, raw_output=data
             )
@@ -126,7 +242,7 @@ async def classify_identity_text(
         await llm_run.insert(
             purpose="identity_classify",
             line_id=line_id,
-            model=settings.openai_cheap_model,
+            model=settings.openai_identity_model,
             prompt_version=PROMPT_VERSION,
             input_data=input_data,
             output_data=data,
@@ -138,7 +254,7 @@ async def classify_identity_text(
         await llm_run.insert(
             purpose="identity_classify",
             line_id=line_id,
-            model=settings.openai_cheap_model,
+            model=settings.openai_identity_model,
             prompt_version=PROMPT_VERSION,
             input_data=input_data,
             error=str(exc),
@@ -160,6 +276,7 @@ async def _verify_and_bind_or_queue(
     accumulates orphan Pending rows that auto-match can never resolve
     (auto-match only binds rows whose LineID column is NULL).
     """
+    await task_repo.update(task_id, task_type="identity")
     current = await repo.get_by_line_id(line_id)
     if current and current.get("CUSID"):
         # UAT round-4: an already-bound LINE account may not start another
@@ -180,7 +297,7 @@ async def _verify_and_bind_or_queue(
             f"{cusid} attempted identity verification while already bound; submitted name={name} email={email}",
         )
         # Tell the dashboard to drop this LineID from the unbound queue.
-        admin_client.fire("/internal/notify/unbound", {"line_id": line_id})
+        admin_client.drop_unbound(line_id)
         await task_repo.update(
             task_id,
             summary=f"identity re-submitted; already bound CUSID={cusid}",
@@ -194,13 +311,30 @@ async def _verify_and_bind_or_queue(
         }
 
     pending = await repo.pending_get(line_id)
-    if pending and (
-        (pending.get("Name") or "") != name or (pending.get("Email") or "") != email
-    ):
+    if pending:
+        pending_name = pending.get("Name") or ""
+        pending_email = pending.get("Email") or ""
+        if pending_name == name and pending_email == email:
+            await notifications.push_bind_pending(line_id=line_id, name=name)
+            await task_repo.update(
+                task_id,
+                state={},
+                summary="same pending identity re-submitted; kept existing Pending_Identify row",
+                last_bot_text="(系統推送 待驗證；同資料未重複新增)",
+            )
+            await task_repo.close(task_id, status="handoff")
+            return {
+                "matched": False,
+                "queued": True,
+                "same_pending": True,
+                "pending_id": pending.get("PendingID"),
+                "candidate_count": 0,
+                "unbound_count": 0,
+            }
         await notifications.push_pending_change_confirm(
             line_id=line_id,
-            old_name=pending.get("Name") or "",
-            old_email=pending.get("Email") or "",
+            old_name=pending_name,
+            old_email=pending_email,
             new_name=name,
             new_email=email,
         )
@@ -241,7 +375,7 @@ async def _verify_and_bind_or_queue(
             admin_client.notify_feed(
                 "BIND", f"{cusid} ⇆ {line_id[:12]}… (deterministic)"
             )
-            admin_client.fire("/internal/notify/unbound", {"line_id": line_id})
+            admin_client.drop_unbound(line_id)
             await task_repo.update(task_id, summary=f"Bound CUSID={cusid}",
                                    last_bot_text="(系統推送 綁定成功)")
             await task_repo.close(task_id, status="done")
@@ -272,6 +406,30 @@ async def _verify_and_bind_or_queue(
     }
 
 
+async def _stop_if_uid_already_bound(*, line_id: str, task_id: int) -> bool:
+    """Final firewall before sending any identity-verification prompt.
+
+    The same UID/LineID may become bound between turns (admin/manual/sync path).
+    Re-check immediately before asking for identity data or confirming pending
+    identity replacement so an already-bound user is never asked to verify again.
+    """
+    current = await repo.get_by_line_id(line_id)
+    if not current or not current.get("CUSID"):
+        return False
+    cusid = current["CUSID"]
+    cusname = current.get("CUSNAME") or ""
+    await notifications.push_already_bound(line_id=line_id, cusid=cusid, cusname=cusname)
+    await task_repo.update(
+        task_id,
+        summary=f"identity prompt blocked by final already-bound UID firewall CUSID={cusid}",
+        state={},
+        last_bot_text="(系統推送 已綁定)",
+    )
+    await task_repo.close(task_id, status="done")
+    admin_client.drop_unbound(line_id)
+    return True
+
+
 async def handle_binding_status_query(
     *, line_id: str, bound: bool, cusid: str | None, cusname: str | None, task_id: int,
 ) -> bool:
@@ -281,6 +439,7 @@ async def handle_binding_status_query(
     await task_repo.update(
         task_id,
         summary="answered binding status query",
+        task_type="identity",
         last_bot_text="(系統推送 綁定狀態)",
     )
     await task_repo.close(task_id, status="done")
@@ -291,6 +450,93 @@ async def continue_pending_change_confirmation(
     *, line_id: str, text: str, task_id: int, state: dict, cusname: str | None = None,
 ) -> bool:
     identity_state = (state.get("identity") or {}) if state else {}
+
+    pending_name = identity_state.get("pending_email_for_name") or ""
+    if pending_name:
+        if await _stop_if_uid_already_bound(line_id=line_id, task_id=task_id):
+            return True
+        complete = extract_complete_identity_attempt(text)
+        if complete:
+            name, email = complete
+            result = await _verify_and_bind_or_queue(
+                line_id=line_id,
+                name=name,
+                email=email,
+                original_text=text,
+                task_id=task_id,
+            )
+            await message_log.insert(
+                line_id=line_id, cusid=result.get("cusid"), cusname=cusname,
+                role="tool_call", tool_name="identity.intake",
+                tool_args={"name": name, "email": email, "superseded_pending_name": pending_name},
+                tool_result=result, task_id=task_id,
+                content="identity intake complete pair after missing-email follow-up",
+            )
+            return True
+        email = extract_email_only_identity_attempt(text) or (EMAIL_RX.search(text or "").group(0) if EMAIL_RX.search(text or "") else "")
+        if email:
+            result = await _verify_and_bind_or_queue(
+                line_id=line_id,
+                name=pending_name,
+                email=email,
+                original_text=f"{identity_state.get('original_text') or pending_name} {text}",
+                task_id=task_id,
+            )
+            await message_log.insert(
+                line_id=line_id, cusid=result.get("cusid"), cusname=cusname,
+                role="tool_call", tool_name="identity.intake",
+                tool_args={"name": pending_name, "email": email},
+                tool_result=result, task_id=task_id,
+                content="identity intake after missing-email follow-up",
+            )
+            return True
+        await notifications.push_missing_email(line_id=line_id, name=pending_name)
+        await task_repo.update(task_id, status="waiting_user", last_bot_text="(系統推送 請補 Email)")
+        return True
+
+    pending_email = identity_state.get("pending_name_for_email") or ""
+    if pending_email:
+        if await _stop_if_uid_already_bound(line_id=line_id, task_id=task_id):
+            return True
+        complete = extract_complete_identity_attempt(text)
+        if complete:
+            name, email = complete
+            result = await _verify_and_bind_or_queue(
+                line_id=line_id,
+                name=name,
+                email=email,
+                original_text=text,
+                task_id=task_id,
+            )
+            await message_log.insert(
+                line_id=line_id, cusid=result.get("cusid"), cusname=cusname,
+                role="tool_call", tool_name="identity.intake",
+                tool_args={"name": name, "email": email, "superseded_pending_email": pending_email},
+                tool_result=result, task_id=task_id,
+                content="identity intake complete pair after missing-name follow-up",
+            )
+            return True
+        name = extract_name_only_identity_attempt(text)
+        if name:
+            result = await _verify_and_bind_or_queue(
+                line_id=line_id,
+                name=name,
+                email=pending_email,
+                original_text=f"{text} {identity_state.get('original_text') or pending_email}",
+                task_id=task_id,
+            )
+            await message_log.insert(
+                line_id=line_id, cusid=result.get("cusid"), cusname=cusname,
+                role="tool_call", tool_name="identity.intake",
+                tool_args={"name": name, "email": pending_email},
+                tool_result=result, task_id=task_id,
+                content="identity intake after missing-name follow-up",
+            )
+            return True
+        await notifications.push_missing_name(line_id=line_id, email=pending_email)
+        await task_repo.update(task_id, status="waiting_user", last_bot_text="(系統推送 請補姓名)")
+        return True
+
     if not identity_state.get("pending_change_confirmation"):
         return False
 
@@ -309,6 +555,8 @@ async def continue_pending_change_confirmation(
         return True
 
     if _is_yes(text):
+        if await _stop_if_uid_already_bound(line_id=line_id, task_id=task_id):
+            return True
         name = identity_state.get("new_name") or ""
         email = identity_state.get("new_email") or ""
         original_text = identity_state.get("original_text") or f"{name} {email}"
@@ -345,11 +593,51 @@ async def maybe_handle_identity(
     """Pre-LLM gate. Returns True iff this message was an identity attempt and
     has been fully handled (push + DB ops done). The caller (orchestrator) skips
     the agent loop on True."""
+    if is_ack_only(text):
+        return False
+
+    complete = extract_complete_identity_attempt(text)
+    if complete:
+        name, email = complete
+        result = await _verify_and_bind_or_queue(
+            line_id=line_id, name=name, email=email,
+            original_text=text, task_id=task_id,
+        )
+        # Persist tool-call-style audit row so the same UI can display it
+        await message_log.insert(
+            line_id=line_id, cusid=result.get("cusid"), cusname=cusname,
+            role="tool_call", tool_name="identity.intake",
+            tool_args={"name": name, "email": email, "deterministic_email_gate": True},
+            tool_result=result, task_id=task_id,
+            content="identity intake (deterministic email gate)",
+        )
+        return True
+
+    email_only = extract_email_only_identity_attempt(text)
+    if email_only:
+        if await _stop_if_uid_already_bound(line_id=line_id, task_id=task_id):
+            return True
+        await notifications.push_missing_name(line_id=line_id, email=email_only)
+        await task_repo.update(
+            task_id,
+            status="waiting_user",
+            summary="identity email received; awaiting name",
+            state={"identity": {"pending_name_for_email": email_only, "original_text": text}},
+            last_bot_text="(系統推送 請補姓名)",
+        )
+        return True
+
+    # Do not spend the identity classifier on generic text. Wayne's current
+    # boundary is explicit: identity binding may start only when a real email
+    # address appears. The literal word "email" without an address is not enough.
+    if not EMAIL_RX.search(text or ""):
+        return False
+
     cls = await classify_identity_text(text, line_id=line_id)
     if not cls.is_identity:
         return False
     if not cls.name or not cls.email:
-        return False  # let the agent prompt the customer for missing piece
+        return False  # incomplete identity is not enough to bind or queue
 
     result = await _verify_and_bind_or_queue(
         line_id=line_id, name=cls.name, email=cls.email,

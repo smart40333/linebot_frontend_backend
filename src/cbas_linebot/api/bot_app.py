@@ -9,6 +9,7 @@ from fastapi import BackgroundTasks, FastAPI, Request, Response
 from cbas_linebot.agent import orchestrator
 from cbas_linebot.core.logging import get_logger, setup_logging
 from cbas_linebot.features.monitors import scheduler as monitor_scheduler
+from cbas_linebot.features.order import scheduler as order_scheduler
 from cbas_linebot.integrations import line_client
 
 setup_logging()
@@ -18,9 +19,11 @@ log = get_logger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     monitor_scheduler.start()
+    order_scheduler.start()
     try:
         yield
     finally:
+        order_scheduler.stop()
         await monitor_scheduler.stop()
 
 
@@ -33,6 +36,7 @@ async def health():
         "status": "ok",
         "service": "cbas-linebot",
         "monitor_scheduler": monitor_scheduler.status(),
+        "order_scheduler_next_runs": order_scheduler.next_run_times(),
     }
 
 

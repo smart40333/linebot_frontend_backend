@@ -1,0 +1,75 @@
+# CBAS LineBot monitoring invariants
+# Read-only audit rules for Hermes scheduled monitoring.
+# IMPORTANT: Monitoring jobs must not write DB rows, push LINE, POST Teams, generate CSV,
+# restart/kill processes, or modify production runtime state.
+
+safety:
+  read_only: true
+  forbidden_actions:
+    - restart_service
+    - kill_process
+    - write_database
+    - post_teams
+    - push_line
+    - generate_order_csv
+    - modify_env
+    - change_cloudflare_tunnel
+
+line_push_rules:
+  allow:
+    - identity_verification
+    - identity_notification
+    - admin_quota_confirm
+  deny:
+    - quota_llm_auto_reply
+    - settlement_auto_reply
+    - faq_auto_reply
+    - unclear_auto_reply
+    - orchestrator_failsafe
+    - order_handler_reply_currently_admin_only
+
+order_rules:
+  csv_requires_customer_confirmation: true
+  success_reply_after_csv: false
+  csv_path_must_start_with: "\\\\10.72.228.228\\Users\\wayne.huang\\AppData\\Local\\CBAS\\自動匯入"
+  admin_only_order_replies: true
+  shorthand_patterns_should_not_miss_price:
+    - "65096 123買20張"
+
+quota_rules:
+  chinese_security_name_must_resolve_before_as400: true
+  ambiguous_security_name_must_not_auto_pick: true
+  ambiguous_examples:
+    凌航:
+      - "31351 凌航一"
+      - "31352 凌航二"
+  admin_confirm_can_push: true
+  llm_auto_quota_reply_can_push: false
+
+teams_rules:
+  settlement_done_requires_teams_success: true
+  monitor_105070_requires_valid_stock_code: true
+  monitor_133008_requires_valid_stock_code: true
+  empty_payload_must_skip: true
+  skipped_must_not_be_recorded_as_success: true
+
+severity:
+  critical:
+    - webhook_500
+    - bot_or_admin_down
+    - order_csv_wrong_path
+    - order_csv_before_confirmation
+    - forbidden_line_push
+    - teams_empty_payload_sent
+    - settlement_done_without_teams_success
+    - as400_dashboard_500
+  warning:
+    - llm_slot_missed_obvious_field
+    - ambiguous_security_name
+    - quota_name_code_mismatch
+    - unclear_rate_spike
+    - openai_error
+  info:
+    - daily_message_counts
+    - monitor_skipped_counts
+    - scheduler_last_tick
