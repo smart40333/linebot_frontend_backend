@@ -1,11 +1,8 @@
 """FAQ / system_help intent handler.
 
-P0.4 rule (audit 2026-05-06): customer-facing answers must come ONLY from
-approved knowledge sources (currently `dbo.FAQ`). Historical chat search
-(`dbo.History`) is reserved for the learning loop — clustering, draft
-generation, admin reference — and must never be used as a direct retrieval
-source for customer answers. A low-confidence FAQ match → hand off, do not
-fall back to chat history.
+Customer-facing answers must come only from approved dbo.FAQ rows. Raw chat
+History retrieval was removed from runtime because it increases false-recall
+risk; a low-confidence FAQ match hands off instead of searching old chats.
 """
 
 from __future__ import annotations
@@ -20,9 +17,10 @@ from cbas_linebot.storage.repos import handoff_log, message_log, task as task_re
 
 log = logging.getLogger(__name__)
 
-# Threshold for using an approved FAQ entry. Below this we hand off rather
-# than risk a generic / wrong reply.
-THRESHOLD_FAQ = 0.75
+# Calibrated against the approved FAQ embedding corpus. The active corpus has
+# correct top-1 matches in the 0.47-0.68 range for short customer questions, so
+# 0.75 forced good semantic hits into weaker keyword fallback/handoff paths.
+THRESHOLD_FAQ = 0.45
 
 ANSWER_SYSTEM = """\
 你是 CBAS LINE 客服。請依「已核可 FAQ」內容回答客戶。
@@ -83,9 +81,7 @@ async def handle(
     task_id: int,
     line_message_id: str | None = None,
 ) -> None:
-    # Approved-knowledge-only retrieval (per audit P0.4).
-    # `search_history` is intentionally NOT used here — chat history is for
-    # learning-loop draft generation, not direct customer answers.
+    # Approved-FAQ-only retrieval. Never fall back to old raw chat history.
     faq_res = await search_faq(text, top_k=1)
     top = (faq_res.get("results") or [None])[0]
     if top and top["score"] >= THRESHOLD_FAQ:
@@ -95,8 +91,7 @@ async def handle(
         return
 
     # Keyword fallback over approved FAQ only. This handles short Chinese UAT
-    # questions where embedding cosine misses the threshold, while still never
-    # using raw History/chat as production truth.
+    # questions where embedding cosine misses the threshold without using raw chats.
     keyword_rows = await faq_repo.faq_keyword_search(text, limit=1)
     if keyword_rows:
         row = keyword_rows[0]

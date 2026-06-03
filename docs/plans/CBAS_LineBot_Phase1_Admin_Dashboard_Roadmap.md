@@ -57,7 +57,7 @@ Scope:
 - Raw chat is learning-only, not production truth.
 
 Current state:
-- Curated baseline imported: 52 active FAQ rows from review MD + Word + PPT.
+- Active FAQ corpus is maintained in `learning_material/FAQ/cbas_faq_learning_final.md`; embeddings are rebuilt from `learning_material/FAQ/cbas_faq_embedding_corpus.jsonl`. Old raw chat/history/RAG sources are archived outside the active project tree.
 - FAQ quality still needs later improvement.
 
 Phase-1 dashboard need:
@@ -201,7 +201,7 @@ Phase-1 dashboard need:
 
 - Inventory tab uses `ASPROD` for open/non-zero customer holdings. Available-quota formula v2 is implemented from Ethan's rule: normal guaranteed unrestricted, 板信/陽信 guaranteed as TCRI5, TCRI5-9 cap 50%, TCRI6-9 cap 15%, and asked TCRI6-9 uses the smaller remaining quota between both caps. Guarantee status comes from CMoney `CB_Info.[債券擔保情形]` when available.
 - Quota tab uses `dbo.Quota_Asking` for recent inquiry queue and 14-day summary. Clicking an inquiry pre-fills CUSID/security and calls the same inventory/quota API.
-- Do not expose credentials from `ON_THE_WAY_*` scripts or `.env` in UI/logs/docs.
+- Do not expose credentials from `.env` or monitor notification settings in UI/logs/docs. Legacy `ON_THE_WAY_*` folders have been moved outside the active project tree; current monitor runtime is the integrated scheduler under `src/cbas_linebot/features/monitors/`.
 - Do not promote FAQ candidates automatically. Dashboard should show draft/review rows; production active FAQ requires approve/edit/reject workflow.
 - Do not answer inventory/quota from model inference. Inventory and quota must come from confirmed backend tables.
 - Keep tab labels business-oriented so UAT users can navigate without knowing code internals.

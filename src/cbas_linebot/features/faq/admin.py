@@ -1,14 +1,16 @@
-"""Admin REST endpoints for FAQ + Knowledge.
+"""Admin REST endpoints for approved FAQ retrieval and review-only learning candidates.
 
-Mounted at /api/faq + /api/knowledge in admin_app.
-FAQ learning is review-only: LLM drafts are suggestions for the Admin operator;
-only explicit owner review rows are persisted, and nothing is promoted directly
-to active FAQ from raw conversations.
+The old DB-backed FAQ learning review table was removed with the History cleanup.
+Learning candidates are now review-only; promoted FAQ changes should go through
+the fixed Markdown/JSONL corpus and the explicit embedding import script.
 """
 
 from __future__ import annotations
 
 from datetime import date, datetime
+import json
+from pathlib import Path
+import re
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
@@ -23,23 +25,6 @@ router = APIRouter(prefix="/api/faq", tags=["faq"])
 VALID_LEARNING_REVIEW_DECISIONS = {"needs_review", "approve", "edit", "action_only", "identity_binding", "reject", "defer"}
 
 
-REVIEW_TABLE_SCHEMA_SQL = """
-        CREATE TABLE dbo.FAQ_LearningReview (
-            ReviewID INT IDENTITY(1,1) PRIMARY KEY,
-            CandidateID INT NULL,
-            Question NVARCHAR(MAX) NOT NULL,
-            LLMAnswer NVARCHAR(MAX) NULL,
-            AdminAnswer NVARCHAR(MAX) NULL,
-            LLMAction NVARCHAR(MAX) NULL,
-            Decision NVARCHAR(30) NOT NULL DEFAULT 'needs_review',
-            Category NVARCHAR(100) NULL,
-            Notes NVARCHAR(MAX) NULL,
-            CreatedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
-            UpdatedAt DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
-        );
-"""
-
-
 class LearningReviewReq(BaseModel):
     candidate_id: int | None = None
     question: str
@@ -51,6 +36,22 @@ class LearningReviewReq(BaseModel):
     notes: str = ""
 
 
+class LearningAppendMdReq(BaseModel):
+    candidate_id: int | None = None
+    source_message_ids: list[int] = []
+    markdown: str
+
+
+class LearningIgnoreReq(BaseModel):
+    candidate_id: int | None = None
+    source_message_ids: list[int] = []
+    question: str = ""
+    reason: str = "operator_deleted_from_rag_queue"
+
+
+FAQ_FINAL_PATH = Path(__file__).resolve().parents[4] / "learning_material" / "FAQ" / "cbas_faq_learning_final.md"
+FAQ_IGNORED_PATH = Path(__file__).resolve().parents[4] / "learning_material" / "FAQ" / "cbas_faq_learning_ignored.jsonl"
+
 def _query(sql: str, params: tuple = ()) -> list[dict]:
     with connect() as conn:
         cur = conn.cursor()
@@ -58,46 +59,87 @@ def _query(sql: str, params: tuple = ()) -> list[dict]:
         return rows_as_dicts(cur)
 
 
-def _execute(sql: str, params: tuple = ()) -> int:
-    with connect() as conn:
-        cur = conn.cursor()
-        cur.execute(sql, params)
-        rc = cur.rowcount
-        conn.commit()
-        return rc
-
-
-def _ensure_review_table() -> None:
-    sql = f"""
-    IF OBJECT_ID('dbo.FAQ_LearningReview', 'U') IS NULL
-    BEGIN
-{REVIEW_TABLE_SCHEMA_SQL}
-    END
-    ELSE IF COL_LENGTH('dbo.FAQ_LearningReview', 'LLMAction') IS NULL
-    BEGIN
-        ALTER TABLE dbo.FAQ_LearningReview ADD LLMAction NVARCHAR(MAX) NULL;
-    END
-    """
-    _execute(sql)
-
 
 def _reviewed_candidate_ids() -> set[int]:
-    sql = """
-        IF OBJECT_ID('dbo.FAQ_LearningReview', 'U') IS NULL
-            SELECT CAST(NULL AS INT) AS CandidateID WHERE 1 = 0
-        ELSE
-            SELECT DISTINCT CandidateID
-            FROM dbo.FAQ_LearningReview
-            WHERE CandidateID IS NOT NULL
-    """
-    rows = _query(sql)
+    """Review persistence is disabled; the Admin queue is display-only."""
+    return set()
+
+
+def _final_faq_source_ids() -> set[int]:
+    """MessageLog IDs already appended to the owner-maintained final FAQ Markdown."""
+    try:
+        text = FAQ_FINAL_PATH.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return set()
+    except OSError:
+        return set()
+    return {int(m.group(1)) for m in re.finditer(r"MessageLog-(\d+)", text)}
+
+
+def _ignored_faq_source_ids() -> set[int]:
+    """MessageLog IDs the operator explicitly removed from the RAG learning queue."""
     ids: set[int] = set()
-    for row in rows:
-        try:
-            ids.add(int(row.get("CandidateID")))
-        except (TypeError, ValueError):
+    try:
+        lines = FAQ_IGNORED_PATH.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return ids
+    except OSError:
+        return ids
+    for line in lines:
+        if not line.strip():
             continue
+        try:
+            item = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        for value in item.get("source_message_ids") or []:
+            try:
+                ids.add(int(value))
+            except (TypeError, ValueError):
+                pass
+        try:
+            if item.get("candidate_id") is not None:
+                ids.add(int(item["candidate_id"]))
+        except (TypeError, ValueError):
+            pass
     return ids
+
+
+def _candidate_source_ids(row: dict[str, Any]) -> set[int]:
+    ids: set[int] = set()
+    raw_ids = row.get("SourceMessageIDs") or []
+    if isinstance(raw_ids, (list, tuple, set)):
+        for value in raw_ids:
+            try:
+                ids.add(int(value))
+            except (TypeError, ValueError):
+                pass
+    candidate_id = row.get("CandidateID")
+    try:
+        if candidate_id is not None:
+            ids.add(int(candidate_id))
+    except (TypeError, ValueError):
+        pass
+    return ids
+
+
+def filter_appended_candidates(rows: list[dict[str, Any]], appended_source_ids: set[int]) -> list[dict[str, Any]]:
+    if not appended_source_ids:
+        return rows
+    return [row for row in rows if not (_candidate_source_ids(row) & appended_source_ids)]
+
+
+def _normalize_markdown_block(markdown: str) -> str:
+    block = (markdown or "").strip()
+    if not block:
+        raise HTTPException(400, "markdown is required")
+    if not block.startswith("## "):
+        raise HTTPException(400, "markdown must start with an FAQ heading")
+    if "### question" not in block or "### answer" not in block:
+        raise HTTPException(400, "markdown must include question and answer sections")
+    if "請在此填入人工審核後答案" in block:
+        raise HTTPException(400, "請先填入或確認 answer，不要 append placeholder")
+    return block + "\n"
 
 
 def filter_unreviewed_candidates(rows: list[dict[str, Any]], reviewed_ids: set[int]) -> list[dict[str, Any]]:
@@ -160,7 +202,7 @@ async def _draft_answer(question: str, context: str = "") -> str:
     try:
         data = await openai_client.chat(
             messages=messages,
-            model=settings.openai_cheap_model,
+            model=settings.openai_chat_model,
             temperature=0.1,
         )
         return (data["choices"][0]["message"].get("content") or "").strip()
@@ -169,8 +211,22 @@ async def _draft_answer(question: str, context: str = "") -> str:
 
 
 QUESTION_MARKERS = (
-    "?", "？", "請問", "如何", "怎麼", "可以", "能不能", "額度", "開戶", "履約", "權利金", "KYC",
+    "?", "？", "請問", "如何", "怎麼", "可以", "能不能", "開戶", "履約", "權利金", "KYC",
 )
+
+QUOTA_MARKERS = (
+    "額度", "有額度", "沒有額度", "還有額度", "可給", "可以給", "能給", "給幾張",
+    "可以買幾張", "可買幾張", "能買幾張", "可以拆", "能拆", "留多久", "保留多久",
+)
+
+
+def _looks_like_quota_question(text: str) -> bool:
+    clean = (text or "").strip()
+    if not clean:
+        return False
+    if any(marker in clean for marker in QUOTA_MARKERS):
+        return True
+    return bool(re.search(r"(?<!\d)\d{4,6}(?!\d).{0,8}(有嗎|OK|ok|可以嗎)", clean))
 
 
 def _row_dt(row: dict[str, Any]) -> datetime | None:
@@ -270,6 +326,9 @@ def _candidate_from_segment(segment: list[dict[str, Any]]) -> dict[str, Any] | N
     question = "\n".join((r.get("Content") or "").strip() for r in customer_rows)
     if not _looks_like_learning_question(question):
         return None
+    task_types = {str(r.get("TaskType") or "").lower() for r in segment if r.get("TaskType")}
+    if {"quota", "order"} & task_types or _looks_like_quota_question(question):
+        return None
     answer_rows = [
         r for r in segment
         if str(r.get("Role") or "").lower() == "assistant" and (r.get("Content") or "").strip()
@@ -289,6 +348,7 @@ def _candidate_from_segment(segment: list[dict[str, Any]]) -> dict[str, Any] | N
         "SampleCUSID": first.get("CUSID"),
         "SampleCUSNAME": first.get("CUSNAME"),
         "SampleTaskID": first.get("TaskID"),
+        "SampleTaskType": first.get("TaskType"),
         "LineID": first.get("LineID"),
         "CustomerMessageCount": len(customer_rows),
         "ConversationMessageCount": len([
@@ -374,35 +434,40 @@ async def learning_candidates(
     if mode == "single":
         sql = f"""
             SELECT TOP ({int(limit)})
-                MIN(MessageID) AS CandidateID,
-                Content AS Question,
+                MIN(m.MessageID) AS CandidateID,
+                m.Content AS Question,
                 COUNT(*) AS SeenCount,
-                MAX(CreatedAt) AS LastSeenAt,
-                MAX(CUSID) AS SampleCUSID,
-                MAX(CUSNAME) AS SampleCUSNAME,
-                MAX(TaskID) AS SampleTaskID
-            FROM dbo.MessageLog
-            WHERE Role = 'user'
-              AND CONVERT(date, CreatedAt) = ?
-              AND LEN(LTRIM(RTRIM(Content))) >= 3
+                MAX(m.CreatedAt) AS LastSeenAt,
+                MAX(m.CUSID) AS SampleCUSID,
+                MAX(m.CUSNAME) AS SampleCUSNAME,
+                MAX(m.TaskID) AS SampleTaskID,
+                MAX(t.TaskType) AS SampleTaskType
+            FROM dbo.MessageLog m
+            LEFT JOIN dbo.Task t ON t.TaskID = m.TaskID
+            WHERE m.Role = 'user'
+              AND CONVERT(date, m.CreatedAt) = ?
+              AND LEN(LTRIM(RTRIM(m.Content))) >= 3
+              AND ISNULL(t.TaskType, '') NOT IN ('quota', 'order')
               AND (
-                    Content LIKE N'%?%'
-                 OR Content LIKE N'%？%'
-                 OR Content LIKE N'%怎麼%'
-                 OR Content LIKE N'%如何%'
-                 OR Content LIKE N'%可以%'
-                 OR Content LIKE N'%能不能%'
-                 OR Content LIKE N'%額度%'
-                 OR Content LIKE N'%開戶%'
-                 OR Content LIKE N'%履約%'
-                 OR Content LIKE N'%權利金%'
-                 OR Content LIKE N'%KYC%'
+                    m.Content LIKE N'%?%'
+                 OR m.Content LIKE N'%？%'
+                 OR m.Content LIKE N'%怎麼%'
+                 OR m.Content LIKE N'%如何%'
+                 OR m.Content LIKE N'%可以%'
+                 OR m.Content LIKE N'%能不能%'
+                 OR m.Content LIKE N'%開戶%'
+                 OR m.Content LIKE N'%履約%'
+                 OR m.Content LIKE N'%權利金%'
+                 OR m.Content LIKE N'%KYC%'
               )
-            GROUP BY Content
-            ORDER BY MAX(CreatedAt) DESC
+            GROUP BY m.Content
+            ORDER BY MAX(m.CreatedAt) DESC
         """
         rows = await run_blocking(_query, sql, (target_day,))
+        rows = [r for r in rows if not _looks_like_quota_question(r.get("Question") or "")]
         rows = filter_unreviewed_candidates(rows, await run_blocking(_reviewed_candidate_ids))
+        rows = filter_appended_candidates(rows, await run_blocking(_final_faq_source_ids))
+        rows = filter_appended_candidates(rows, await run_blocking(_ignored_faq_source_ids))
         rows = rows[: int(limit)]
         context = await _active_faq_context() if draft and rows else ""
         draft_cap = min(len(rows), 20) if draft else 0
@@ -416,33 +481,86 @@ async def learning_candidates(
     fetch_limit = max(int(limit) * 20, int(limit))
     sql = f"""
         SELECT TOP ({fetch_limit})
-            MessageID, LineID, CUSID, CUSNAME, Role, Content, TaskID, CreatedAt
-        FROM dbo.MessageLog
-        WHERE Role IN ('user', 'assistant')
-          AND CONVERT(date, CreatedAt) = ?
-          AND LEN(LTRIM(RTRIM(ISNULL(Content, N'')))) >= 1
-        ORDER BY CreatedAt ASC, MessageID ASC
+            m.MessageID, m.LineID, m.CUSID, m.CUSNAME, m.Role, m.Content, m.TaskID, t.TaskType, m.CreatedAt
+        FROM dbo.MessageLog m
+        LEFT JOIN dbo.Task t ON t.TaskID = m.TaskID
+        WHERE m.Role IN ('user', 'assistant')
+          AND CONVERT(date, m.CreatedAt) = ?
+          AND LEN(LTRIM(RTRIM(ISNULL(m.Content, N'')))) >= 1
+        ORDER BY m.CreatedAt ASC, m.MessageID ASC
     """
     message_rows = await run_blocking(_query, sql, (target_day,))
     rows = build_context_learning_candidates(message_rows)
     rows = filter_unreviewed_candidates(rows, await run_blocking(_reviewed_candidate_ids))
+    rows = filter_appended_candidates(rows, await run_blocking(_final_faq_source_ids))
+    rows = filter_appended_candidates(rows, await run_blocking(_ignored_faq_source_ids))
     rows.sort(key=lambda r: r.get("LastSeenAt") or datetime.min, reverse=True)
     rows = rows[: int(limit)]
 
     draft_cap = 0
     if draft:
-        # In context mode, prefer the actual recorded assistant/admin answer.
-        # Do not fabricate an answer for incomplete segments; they must wait for
-        # human review or more customer context.
+        # Prefer the actual recorded assistant/admin answer; if none exists,
+        # generate an Admin-review-only draft so the owner can judge whether the
+        # proposed FAQ answer is correct before appending it to Markdown.
+        context = await _active_faq_context() if rows else ""
         for row in rows:
             if row.get("Answer"):
                 row["ProposedAnswer"] = row["Answer"]
                 row["DraftMode"] = "recorded_answer"
             else:
-                row["ProposedAnswer"] = ""
-                row["DraftMode"] = "context_only"
+                row["ProposedAnswer"] = await _draft_answer(row.get("Question") or "", context)
+                row["DraftMode"] = "llm_draft"
         draft_cap = sum(1 for row in rows if row.get("ProposedAnswer"))
     return {"date": target_day, "rows": rows, "draft": draft, "draft_cap": draft_cap, "mode": mode}
+
+
+@router.post("/learning-append-md")
+async def append_learning_markdown(req: LearningAppendMdReq):
+    block = _normalize_markdown_block(req.markdown)
+    source_ids = set(req.source_message_ids or [])
+    if req.candidate_id is not None:
+        source_ids.add(req.candidate_id)
+    already_appended = await run_blocking(_final_faq_source_ids)
+    if source_ids and (source_ids & already_appended):
+        raise HTTPException(409, "candidate already appended to final FAQ Markdown")
+
+    def _append() -> dict[str, Any]:
+        FAQ_FINAL_PATH.parent.mkdir(parents=True, exist_ok=True)
+        existing = ""
+        if FAQ_FINAL_PATH.exists():
+            existing = FAQ_FINAL_PATH.read_text(encoding="utf-8")
+        prefix = "" if not existing or existing.endswith("\n\n") else ("\n" if existing.endswith("\n") else "\n\n")
+        with FAQ_FINAL_PATH.open("a", encoding="utf-8", newline="\n") as fh:
+            fh.write(prefix + block)
+        return {"path": str(FAQ_FINAL_PATH), "appended_source_ids": sorted(source_ids), "bytes": len((prefix + block).encode("utf-8"))}
+
+    result = await run_blocking(_append)
+    return {"ok": True, **result}
+
+
+@router.post("/learning-ignore")
+async def ignore_learning_candidate(req: LearningIgnoreReq):
+    source_ids = set(req.source_message_ids or [])
+    if req.candidate_id is not None:
+        source_ids.add(req.candidate_id)
+    if not source_ids:
+        raise HTTPException(400, "candidate_id or source_message_ids is required")
+
+    def _append_ignore() -> dict[str, Any]:
+        FAQ_IGNORED_PATH.parent.mkdir(parents=True, exist_ok=True)
+        item = {
+            "ignored_at": datetime.now().isoformat(timespec="seconds"),
+            "candidate_id": req.candidate_id,
+            "source_message_ids": sorted(source_ids),
+            "question": (req.question or "")[:500],
+            "reason": req.reason or "operator_deleted_from_rag_queue",
+        }
+        with FAQ_IGNORED_PATH.open("a", encoding="utf-8", newline="\n") as fh:
+            fh.write(json.dumps(item, ensure_ascii=False) + "\n")
+        return {"path": str(FAQ_IGNORED_PATH), "ignored_source_ids": sorted(source_ids)}
+
+    result = await run_blocking(_append_ignore)
+    return {"ok": True, **result}
 
 
 @router.post("/learning-review")
@@ -452,27 +570,11 @@ async def save_learning_review(req: LearningReviewReq):
     decision = (req.decision or "needs_review").strip().lower()
     if decision not in VALID_LEARNING_REVIEW_DECISIONS:
         raise HTTPException(400, "invalid decision")
-    await run_blocking(_ensure_review_table)
-    sql = """
-        INSERT INTO dbo.FAQ_LearningReview
-            (CandidateID, Question, LLMAnswer, AdminAnswer, LLMAction, Decision, Category, Notes)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-    """
-    await run_blocking(
-        _execute,
-        sql,
-        (
-            req.candidate_id,
-            req.question,
-            req.llm_answer,
-            req.admin_answer,
-            req.llm_action,
-            decision,
-            req.category,
-            req.notes,
-        ),
+    raise HTTPException(
+        410,
+        "FAQ learning review DB writes are disabled. Edit learning_material/FAQ/cbas_faq_learning_final.md "
+        "and re-import learning_material/FAQ/cbas_faq_embedding_corpus.jsonl instead.",
     )
-    return {"ok": True, "decision": decision}
 
 
 @router.get("")

@@ -93,10 +93,10 @@ def _parse_tcri_level(tcri_code: Any) -> int | None:
         return None
     if raw.isdigit():
         level = int(raw)
-        # ASTCRI generally stores TCRI as 0001..0008.  Larger numeric values are
-        # treated as non-standard/unmapped instead of pretending they are level N.
-        if 1 <= level <= 10:
-            return level
+        # ASTCRI generally stores TCRI as 0001..0008. Larger numeric values are
+        # non-standard/unmapped; do not let the fallback regex read the last
+        # digit of values like 5841 or 2895 as a fake TCRI level.
+        return level if 1 <= level <= 10 else None
     m = re.search(r"(?:TCRI)?\s*([1-9]|10)\b", raw, re.IGNORECASE)
     if m:
         return int(m.group(1))
@@ -118,6 +118,10 @@ def _guarantee_kind(row: dict) -> str | None:
             return "special_bank_tcri5"
         if any(word in status_upper for word in GUARANTEE_KEYWORDS):
             return "guaranteed"
+        # CMoney [債券擔保情形] may contain only the guarantor bank/name
+        # (for example 華南商業銀行...) without the literal word 擔保.
+        # A non-empty, non-negative value means the CB is guaranteed.
+        return "guaranteed"
     text = " ".join(
         str(row.get(k) or "")
         for k in ("CreditRating", "TcriCode", "SecurityName")
@@ -129,6 +133,20 @@ def _guarantee_kind(row: dict) -> str | None:
 
 def _is_guaranteed(row: dict) -> bool:
     return _guarantee_kind(row) in {"guaranteed", "special_bank_tcri5"}
+
+
+def _display_tcri(row: dict) -> str:
+    """Operator-facing TCRI label with guarantee policy annotation."""
+    level = _parse_tcri_level(row.get("TcriCode"))
+    level_text = str(level) if level is not None else ""
+    guarantee_status = str(row.get("GuaranteeStatus") or "")
+    guarantee_kind = _guarantee_kind(row)
+    if guarantee_kind == "special_bank_tcri5":
+        bank = "板信" if "板信" in guarantee_status else ("陽信" if "陽信" in guarantee_status else "板信/陽信")
+        return f"5({bank}有擔)"
+    if guarantee_kind == "guaranteed":
+        return f"{level_text}(有擔)" if level_text else "1-4(有擔)"
+    return level_text
 
 
 def _quota_bucket(row: dict) -> tuple[str, str]:
@@ -333,6 +351,7 @@ def _build_quota_distribution(holdings: list[dict]) -> dict:
             "SecurityName": h.get("SecurityName"),
             "StorQty": qty,
             "TcriCode": h.get("TcriCode"),
+            "TcriDisplay": _display_tcri(h),
             "CreditRating": h.get("CreditRating"),
             "GuaranteeStatus": h.get("GuaranteeStatus"),
             "BucketReason": reason,
@@ -414,6 +433,7 @@ def _build_quota_decision(distribution: dict, target: dict | None, requested_sec
         "SecurityCode": target.get("SecurityCode") or code,
         "SecurityName": target.get("SecurityName") or "",
         "TcriCode": target.get("TcriCode"),
+        "TcriDisplay": _display_tcri(target),
         "CreditRating": target.get("CreditRating"),
         "GuaranteeStatus": target.get("GuaranteeStatus"),
         "CMoneyUpdateDate": target.get("CMoneyUpdateDate"),
@@ -555,6 +575,7 @@ def fetch_customer_inventory(cusid: str, security_code: str = "") -> dict:
             "SecurityName": h.get("SecurityName"),
             "StorQty": h.get("StorQty"),
             "TcriCode": h.get("TcriCode"),
+            "TcriDisplay": _display_tcri(h),
             "CreditRating": h.get("CreditRating"),
             "RiskRatio": h.get("RiskRatio"),
             "LimitValueWan": h.get("LimitValueWan"),

@@ -1,0 +1,953 @@
+以下是新 session handoff，可直接貼給下一個 Hermes session。
+
+Handoff｜CBAS LineBot Admin Broadcast AI 篩選 / ASPROD・ASSURR・到期日查詢
+日期：2026-06-02
+專案路徑：D:\Claude_Code\Hermes\LineBot
+WSL 路徑：/mnt/d/Claude_Code/Hermes/LineBot
+Branch：main
+
+一、目前狀態
+
+本輪主要完成 Admin「廣播名單 AI 篩選」功能擴充，讓自然語言可以直接查：
+
+1. 單一標的庫存篩選
+2. 全部標的庫存彙總篩選
+3. 賣出明細篩選
+4. 標的到期日 OPTEXDT 篩選
+5. 庫存最高 / 前 N 名排名
+6. 中文數字與無年份日期解析
+7. Copilot Studio / OpenAI provider 輸出 normalization
+
+Admin 上一輪已重啟，port 8002 health check OK。
+本輪追加完成：AI 條件篩選結果可在 Admin UI 勾選後正式 LINE / Email 發送；後端正式發送時會用同一段 ai_filter_text 重新查詢一次，避免只信任前端預覽列。
+本輪尚未重啟 Admin；若要讓 UI/endpoint 變更進 live runtime，需重啟 port 8002。
+目前無 blocked item。
+
+2026-06-02 追加進度｜AI損益分析第一段
+- 已確認實物履約轉換價規則採 Wayne 選項 2：使用 `轉換價格生效日期 <= ASSURR.DUEDATE` 的最新一筆轉換價。
+- 新增 `src/cbas_linebot/features/analytics/pnl.py`：`select_conversion_price()`、`parse_pnl_query()`。
+- 新增 `src/cbas_linebot/features/analytics/admin.py`：`POST /api/analytics/pnl/ai` 安全 schema/parser 骨架，尚未接 AS400/CMoney 實算。
+- `src/cbas_linebot/api/admin_app.py` 已 include analytics router。
+- `src/cbas_linebot/api/templates/dashboard.html` 新增左側模組 `AI損益分析`，可輸入自然語言並顯示解析結果/公式來源。
+- 新增 tests：`tools/validation/test_pnl_analytics.py`。
+- 驗證：`test_pnl_analytics.py` 5/5 passed；`test_copilot_studio_llm_provider.py` 14/14 passed；合計 19 passed。
+- Smoke：透過 full admin_app TestClient POST `/api/analytics/pnl/ai` 回 200 / `schema_ready_calculation_pending`。
+
+2026-06-02 追加進度｜AI條件篩選與AI損益頁面調整
+- AI條件篩選頁：左側條件對話框縮小，右側篩選結果放大；結果表移除 `賣出張數`、`到期日` 欄位。
+- AI條件篩選頁：點擊篩選結果列會開 drawer，呼叫 `/api/customer/inventory` 顯示該客戶庫存部位；勾選 checkbox 不會觸發 drawer。
+- AI損益分析頁：自然語言查詢後直接顯示表格欄位：姓名、ID、CB名、CB代號、已實現損益、未實現損益、實物履約損益、總損益。
+- AI損益分析頁：點擊表格列會呼叫 `/api/analytics/pnl/detail`，在 drawer 顯示逐筆損益拆解。
+- AI損益後端：`/api/analytics/pnl/ai` 已接 AS400 `FSPFLIB.ASSURR` 已實現損益第一版，回傳 Top N rows；`UnrealizedPnl`、`PhysicalPnl` 欄位保留穩定 schema，目前以 0 placeholder 待接 CMoney/ASPROD 實算。
+- AI損益後端：新增 `/api/analytics/pnl/detail?cusid=...&year=...&security_code=...`，逐筆列出 ASSURR 已實現/實物履約明細。
+- 驗證：dashboard JS 已抽出跑 `node --check` OK；`test_pnl_analytics.py` + `test_copilot_studio_llm_provider.py` 合計 21 passed；full admin_app TestClient smoke `/api/analytics/pnl/ai` 回 200 / ok / rows 10。
+
+2026-06-02 追加進度｜AI條件篩選 / 群發 UI 整併與 AI provider 確認
+- AI條件篩選：庫存 drawer 移除下方 JSON；TCRI 顯示改用 operator-facing `TcriDisplay`/前端 fallback，去掉 `000`，有擔保顯示如 `5(有擔)` / `5(板信有擔)` / `5(陽信有擔)`。
+- AI條件篩選：篩選結果上方移除 `AI 解析條件` textarea；解析結果只保留在前端 state / 後端 LLMRun 與 send log，不在操作畫面顯示。
+- LINE群發通知：套用 AI條件篩選的 compact table + 點擊客戶列查庫存 drawer；結果列同時有 LINE / Email 勾選欄。
+- Email群發通知：已從左側 nav 移除，併入 `LINE / Email群發通知` 頁，同一個搜尋結果可分別正式 LINE 推送或正式 Email 寄送。
+- AI provider 確認：LineBot 原生 LLM client 是 `src/cbas_linebot/integrations/openai_client.py`，使用 OpenAI Chat Completions/Embeddings API；目前 `.env` 實際設定 broadcast filter provider 是 `copilot_studio`，但 AI損益分析目前未用 Copilot，現階段是 deterministic parser + AS400。若 AI損益後續需要 LLM 解析，應接 `openai_client.chat()` / OpenAI models，而不是 Copilot。
+- 驗證：dashboard JS `node --check` OK；`test_admin_dashboard_ui_static.py` + `test_pnl_analytics.py` + `test_copilot_studio_llm_provider.py` 合計 24 passed。
+
+2026-06-02 追加進度｜AI損益自然語言理解升級為 OpenAI
+- Wayne 指示 AI損益要「最強的自然語言理解」；已將 `/api/analytics/pnl/ai` parser 從 deterministic first 改為 OpenAI first。
+- 新增 `parse_pnl_query_ai()`：使用 LineBot 原生 `openai_client.chat()`，model 採 `settings.openai_chat_model`（目前 `.env`/config 預設 gpt-4o），temperature=0，JSON schema strict output。
+- 支援解析欄位：year、intent、metric（total/realized/unrealized/physical）、ranking、limit、customer_id、security_code、confidence；可理解今年/去年、前N名、賺最多/賠最多、已實現/未實現/實物履約、客戶ID、CB代號。
+- OpenAI 失敗或無 key 時保留 deterministic fallback，回傳 `parse_source=deterministic_fallback` 或 `deterministic_no_openai_key`，避免 Admin 卡死。
+- `_fetch_pnl_summary()` 已吃 `security_code` filter，讓 AI 解析出的單一標的條件能下推到 AS400 query。
+- 新增 tests：OpenAI parser strict schema call、OpenAI unavailable fallback；`test_pnl_analytics.py` 變 9 tests。
+- 驗證：`test_admin_dashboard_ui_static.py` + `test_pnl_analytics.py` + `test_copilot_studio_llm_provider.py` 合計 26 passed。
+- Admin 已重啟：port 8002 新 PID 55676；Windows localhost `/health` 200 OK；live POST `/api/analytics/pnl/ai` with `2026賺最多的人前1名` 回 200 / `parseSource=openai` / rows=1。
+
+2026-06-02 追加進度｜AI損益總表修正
+- 修正 AI損益總表損益全為 0 的原因：IBM i / AS400 ODBC 會把 SQL alias upper-case，例如 `RealizedPnl` 變 `REALIZEDPNL`，原本 `row.get("RealizedPnl")` 對不到而 fallback 成 0。
+- 新增 `_normalize_pnl_summary_rows()` / case-insensitive row getter，把 AS400 uppercase aliases 正規化成 API contract 欄位。
+- AI損益總表改成「客戶損益總表」：移除 `CB名`、`CB代號` 欄位與 API columns，SQL 改由 `GROUP BY a.CUSID` 彙總，不再每個客戶每檔 CB 一列；點人後仍可從 detail drawer 看逐筆 CB 明細。
+- Live 驗證：POST `/api/analytics/pnl/ai` with `2026賺最多的人前10名` 回 200 / `parseSource=openai` / rows=10 / columns=`CUSNAME,CUSID,RealizedPnl,UnrealizedPnl,PhysicalPnl,TotalPnl` / firstTotal=`268887676` / 無 `SecurityName`、`SecurityCode`。
+- UI 驗證：Admin HTML 已無總表 `<th>CB名</th>`，`/health` 200；Admin 已重啟 port 8002 PID 54532。
+- 測試：`test_admin_dashboard_ui_static.py` + `test_pnl_analytics.py` + `test_copilot_studio_llm_provider.py` 合計 28 passed；dashboard JS `node --check` OK。
+
+2026-06-02 追加進度｜AI損益來源接上與 ASO 規則
+- Wayne 指示 PRDID 的 `TXTYPE='ASO'` 才納入計算；已落實到 AI損益：ASSURR 已實現與實物履約都會 `JOIN FSPFLIB.ASPROD p ON a.PRDID = p.PRDID` 並限定 `p.TXTYPE = 'ASO'`；逐筆 detail endpoint 也套同樣規則。
+- 未實現損益來源已接：`FSPFLIB.ASPROD` current open inventory，條件 `TXTYPE='ASO' AND OPTBS='S' AND STORQTY<>0`，使用 CMoneyAdox `可轉公司債收盤` 最新 CB 收盤價，公式依 `profit_defination.md`：交割日履約價、損益兩平價、預估損益與 `-STORPREM` 虧損下限。
+- 實物履約預估來源已接：ASSURR `CANMODE='2'` + 原 PRDID ASO；轉換標的/轉換價從 `CBAS_LineBot.dbo.CB_Info` 取 `轉換標的代碼`、`轉換價格(元)`、`轉換價格生效日期`（latest effective <= DUEDATE）；underlying 收盤價從 CMoneyAdox `日收盤表排行` 取履約日或前 10 日最近收盤。
+- 總表合併 `RealizedPnl + UnrealizedPnl + PhysicalPnl = TotalPnl`，再依查詢 metric / ranking 排序與 limit。
+- 驗證：live `_fetch_pnl_summary({'year':2026,'limit':5})` 已出現非 0 未實現與實物履約；live API `2026賺最多的人前5名` 回 200 / `parseSource=openai` / firstRealized=-45929830 / firstUnrealized=111021120 / firstPhysical=422278058 / firstTotal=487369348。
+- 測試：新增 ASO SQL、未實現公式、實物履約公式 regression；`test_admin_dashboard_ui_static.py` + `test_pnl_analytics.py` + `test_copilot_studio_llm_provider.py` 合計 31 passed。Admin 已重啟 port 8002 PID 18296；`/health` 200。
+
+2026-06-02 追加進度｜AI損益姓名與 detail drawer 修正
+- 修正「姓名消失」：總表合併三段來源時，原本只有 realized rows 會帶 `CUSNAME`；只有未實現/實物履約來源的客戶被 setdefault 成空姓名。現在會先從 realized / unrealized / physical source rows 建立 name map，再合併損益。
+- 修正「詳細損益無」：AS400 ODBC 逐筆明細 alias 也可能 upper-case（`TYPE`/`TRADEDATE`/`SECURITYCODE`/`PNL`），前端吃 PascalCase 導致 drawer 表格欄位空白；新增 `_normalize_pnl_detail_rows()` 做 case-insensitive normalization。
+- Detail endpoint 現在不只列 ASSURR 已實現，也會加上 ASPROD current inventory 未實現逐筆估算與 ASSURR CANMODE='2' 實物履約估算列；drawer 可看到 CB 代號/名稱/張數/PnL。
+- UI 文案更新為 `AS400 + CMoney connected` / `三段損益已實算`，不再顯示 schema ready / 計算接線中。
+- 驗證：live `2022年的虧損最多top10` 回 `rows=10` 且 `blank_names=0`；live `/api/analytics/pnl/detail?cusid=E123677344&year=2022` 回 `rows=49`，欄位已正規化為 `Type, TradeDate, SecurityCode, SecurityName, Pnl...`。
+- 測試：dashboard JS `node --check` OK；新增姓名 merge/detail alias regression；`test_admin_dashboard_ui_static.py` + `test_pnl_analytics.py` + `test_copilot_studio_llm_provider.py` 合計 33 passed。Admin 已重啟 port 8002 PID 2268；`/health` 200。
+
+2026-06-02 追加進度｜AI損益 drawer 欄位與未實現日期修正
+- Wayne 指出 drawer（右側跳出視窗）點沈松峙時，未實現明細 TradeDate 全顯示 20260604，且 SettleDate / SeqNo / OriginalSeqNo 不需要顯示。
+- 原因：未實現明細列用 runtime T+2 settlement date 填 `SettleDate`，前端又顯示內部日期欄；實際應顯示 ASPROD 原始交易日 `TRDATE`。
+- 修正 `_build_unrealized_rows_sql()` 加回 `ASPROD.TRDATE`；`_compute_unrealized_detail_rows()` 的 `TradeDate` 改用 `TRDATE`，`SettleDate` 不再顯示用途。
+- 修正 `openPnlDetail()` drawer 欄位只顯示：`Type, TradeDate, SecurityCode, SecurityName, Qty, CashAmount, Pnl`；移除 `SettleDate, SeqNo, OriginalSeqNo`。
+- 驗證：live `/api/analytics/pnl/detail?cusid=A125317258&year=2022` 回 `rows=87`；前 5 筆 TradeDate 為 `20230508, 20230816, 20230907, 20231004, 20231020`，不再全部是 20260604。
+- 測試：新增 unrealized detail TRDATE regression 與 drawer internal columns static test；dashboard JS `node --check` OK；`test_admin_dashboard_ui_static.py` + `test_pnl_analytics.py` + `test_copilot_studio_llm_provider.py` 合計 35 passed。Admin 已重啟 port 8002 PID 41264；`/health` 200。
+
+2026-06-02 追加進度｜AI損益年度未實現算法重定義
+- Wayne 確認 PhysicalPnl 先維持目前實物履約算法，本輪只重定義 UnrealizedPnl 年度口徑。
+- UnrealizedPnl 改為年度算法：`price_pnl - interest_cost`；跨年前既有部位的 price_pnl 使用歷史 CB 收盤價差，年度中買進契約的起始成本使用 `ASPROD.CBTCOST`，interest_cost 使用年度內實際持有張數分段利息。
+- 原始張數改用 `ASPROD.CBTQTY`；賣出/解約切分用 `ASSURR.DUEDATE` 與 `ASSURR.DEUQTY`；年初持有扣 `DUEDATE < year_start`，年底持有扣 `DUEDATE <= year_end`。
+- 年初價：若契約跨年前已存在，查詢年度 1 月第一個有效 CB 歷史收盤價；若契約在年度中建立，起始成本改用該筆契約 `ASPROD.CBTCOST`；年底價：12 月最後一個有效 CB 歷史收盤價。
+- 利息公式：`100000 * qty * (ASPROD.PERRATE / 100) * days / 365`；依年度內 `ASSURR.DUEDATE` 賣出事件分段，例如賣出日前用原張數、賣出日後扣 `DEUQTY`。
+- 若年底持有張數為負數，保留負數並在 detail `Warning` 顯示負庫存異常；若歷史 CB 價查不到，該 PRDID 不納入未實現損益並顯示 CMoney 歷史收盤查詢 warning。
+- Drawer 顯示欄位簡化為 `Type, TradeDate, SecurityCode, SecurityName, Qty, Pnl, Warning`；未實現 `TradeDate` 顯示 `ASPROD.TRDATE`。
+- 新增 regression：年度價差 + 分段利息、負庫存 warning、未實現 detail TRDATE、drawer 欄位；`test_admin_dashboard_ui_static.py` + `test_pnl_analytics.py` + `test_copilot_studio_llm_provider.py` 合計 36 passed。
+- Live smoke：`2022年的虧損最多top10` 回 `status=ok rows=10`；`/api/analytics/pnl/detail?cusid=A125317258&year=2022` 回 `rows=6`，detail 顯示新年度未實現結果。Admin 已重啟 port 8002 PID 26408；`/health` 200。
+
+2026-06-02 追加進度｜修正 AI損益 2022 top10 查詢卡住
+- Wayne 回報 Admin 輸入 `2022年的 虧損最多top10` 後右方一直顯示「查詢損益中」超過 5 分鐘。
+- Root cause：年度未實現價格查詢原本對每個 code/start window 逐筆呼叫 CMoney `Sil_Data`，2022 全量約 1279 筆 ASO、161 檔 CB，產生大量 CMoney HTTP calls，UI fetch 無 timeout 時看起來卡住。
+- 修正：新增 batch CMoney 查詢 `_fetch_cmoney_cb_prices_batch()`，使用 `Pal_Data` + `代號 in (...)` 分批撈月資料；`_fetch_unrealized_price_map()` 改成按月份/代號批次建 index，再在本地挑 first/last close。
+- 效能驗證：2022 unrealized price map 從約 55.76 秒降到約 3.04 秒；完整 `_fetch_pnl_summary(2022 top loss)` 約 3.37 秒；live API `2022年的 虧損最多top10` 約 4.64 秒回 `status=ok rows=10`。
+- Regression：dashboard JS `node --check` OK；`test_admin_dashboard_ui_static.py` + `test_pnl_analytics.py` + `test_copilot_studio_llm_provider.py` 合計 36 passed。Admin 已重啟 port 8002 PID 19976；`/health` 200。
+
+2026-06-02 追加進度｜修正年度中買進契約起始成本
+- Wayne 指出「區間內買進」不能用 CMoney 月初/交易日收盤價當起始價，必須用該筆契約實際買進成本 `ASPROD.CBTCOST`。
+- 修正 `_build_unrealized_rows_sql()` 帶出 `ASPROD.CBTCOST`；`_unrealized_contract_components()` 若 `ASPROD.TRDATE` 位於查詢年度內，start basis 改用 `CBTCOST`，跨年前既有契約仍用查詢年度 1 月第一個有效歷史 CB 收盤價。
+- 同步修正批次 price map 的 start close 選取條件由整個月份第一筆改為 start_key 當日或之後第一筆，避免未來 fallback/診斷再誤抓月初價。
+- Regression 新增：年度中買進契約使用 CBTCOST，不使用 9 月月初 CMoney close；`test_admin_dashboard_ui_static.py` + `test_pnl_analytics.py` + `test_copilot_studio_llm_provider.py` 合計 37 passed。
+- Live 驗證：元富證券 `23357868` / `26034 長榮四` / `ASOP22090147` / `20220926` / 700 張由原錯誤 `-8,080,877` 修正為 `+1,509,123`；Admin 已重啟 port 8002 PID 35564；`/health` 200。
+
+2026-06-02 追加進度｜AI損益 drawer UI 強化
+- Wayne 要求 AI損益 detail drawer 做大、已實現/未實現用顏色區分、損益千分位、drawer 可排序。
+- 修正 `src/cbas_linebot/api/templates/dashboard.html`：全域 drawer 寬度由 `520px` 放大為 `min(980px, 100vw-36px)`；新增 PnL detail table 專用 class。
+- 新增 `renderPnlDetailTable()` / `renderPnlDetailDrawer()` / `sortPnlDetail()`：detail 欄位標題可點擊升降排序；`Pnl` 與 `Qty` 以千分位顯示；Type 以 pill + row background 區分 `已實現`/`未實現`/`實物履約`。
+- Regression：dashboard JS `node --check` OK；`test_admin_dashboard_ui_static.py` + `test_pnl_analytics.py` + `test_copilot_studio_llm_provider.py` 合計 38 passed。Admin 已重啟 port 8002 PID 40824；live HTML smoke 確認 `width:min(980px)`、`pnl-row-realized`、`pnl-row-unrealized`、`sortPnlDetail` 存在；`/health` 200。
+
+2026-06-02 Handoff 補充｜AI損益目前最新口徑與 UI 狀態
+- 最新年度未實現口徑：`Pnl = PricePnl - Interest`；`PricePnl = (EndClose - StartBasis) * 1000 * ending_qty`；年度中買進契約 `StartBasis = ASPROD.CBTCOST`；跨年前既有契約 `StartBasis = 該年度 1 月第一個有效歷史 CB 收盤價`；`EndClose = 12 月最後一個有效歷史 CB 收盤價`。
+- Interest：`100000 * qty * (ASPROD.PERRATE / 100) * days / 365`，依年度內 `ASSURR.DUEDATE / DEUQTY` 分段。
+- Wayne 對 AI損益 drawer 的用語偏好：Type label 應顯示 `年度未實現`、`已實現`、`實物履約`；目前 UI 已用顏色區分與排序/千分位，若畫面仍顯示 `未實現`，下一步應把 drawer display label 改成 `年度未實現`（後端可維持原 Type 或前端映射）。
+- 2022 虧損 Top10 修正後：第 1 名是 `林建仲` / `A126157792`，`TotalPnl=-17,916,251`；第 3 名為 `元富證券股份有限公司` / `23357868`，`TotalPnl=-4,176,410`。
+- 林建仲 2022 detail 已驗證：14 筆、全為年度未實現、明細合計 `-17,916,251`，Warning 全空白。商品小計：`288701 台新金E1 -11,131,926`、`37074 漢磊四 -6,263,014`、`36451 達邁一 -1,034,685`、`53513 鈺創三 -777,260`、`66033 富強鑫三 -258,322`、`84201 明揚一 -11,301`、`50096 榮剛六 +1,560,257`。
+- 元富指定驗證筆：`23357868` / `26034 長榮四` / `ASOP22090147` / `20220926` / 700 張，`CBTCOST=105.05`、`EndClose=107.95`、`PricePnl=2,030,000`、`Interest=520,877`、正確 `Pnl=+1,509,123`；原錯誤 `-8,080,877` 是誤用 20220901 CMoney close 118.75。
+
+2026-06-03 追加進度｜修正已賣出/履約舊契約誤列年度未實現 warning
+- Wayne 截圖指出劉興漢 `H122699830` 2026 detail 中，`99211 巨大一`、`36533 健策三` 等已賣出/實物履約契約仍顯示為 `未實現`，且因查 2026 年 CMoney 收盤找不到而出現 warning。
+- Root cause：`_build_unrealized_rows_sql()` 撈所有 `ASPROD.CBTQTY <> 0` 且 `TRDATE <= year_end` 的 ASO 契約；`_unrealized_contract_components()` 即使該契約在查詢年度開始前已全數賣出/履約（year-start qty=0），仍繼續要求 2026 年 start/end CB close，導致下市 CB 被誤報 CMoney 缺價 warning 並出現在 drawer。
+- 修正：若 `starting_qty = ASPROD.CBTQTY - SUM(ASSURR.DEUQTY WHERE DUEDATE < year_start) <= 0`，代表查詢年度完全沒有持有部位，直接 `included=False` 且不產生 warning，不再顯示在年度未實現 drawer。
+- 另修正：若查詢年度內曾持有但年底張數 `ending_qty=0`，只需計算分段利息，不需要 year-end CB close，因此不再因已下市/年底無價而出 CMoney warning；仍可顯示 `年度未實現` 的利息歸因列。
+- Drawer Type 後端改為 `年度未實現`，不再顯示單純 `未實現`。
+- Regression 新增：查詢年度前已全數賣出的下市 CB 不顯示也不 warning；查詢年度內賣到 0 的契約可在沒有 end close 時只保留利息歸因、不 warning。`test_admin_dashboard_ui_static.py` + `test_pnl_analytics.py` + `test_copilot_studio_llm_provider.py` 合計 40 passed。
+- Live 驗證：`/api/analytics/pnl/detail?cusid=H122699830&year=2026` 由 957 筆降為 298 筆；`99211` / `36533` 不再出現在 detail；type sums：`年度未實現=-7,052,011`、`已實現=-45,929,830`、`實物履約=442,296,974`、合計 `389,315,133`。Admin 已重啟 port 8002 PID 32208；`/health` 200。
+
+
+二、重要語意規則
+
+1. ASPROD 庫存查詢必須限定：
+
+   TXTYPE = 'ASO'
+
+   這是全域規則，所有庫存、全標的、排名、到期日查詢都要套。
+
+2. 沒講標的，不是缺條件。
+
+   使用者若沒有指定標的名稱，代表「全部標的」加總，不要再要求使用者補標的。
+
+   例：
+   - 「庫存 5 張以上且有 Email 的客戶」=> 全部標的彙總
+   - 「十銓四庫存 5 張以上且有 Email 的客戶」=> 單一標的
+
+3. ASSURR 賣出明細查詢使用：
+
+   FSPFLIB.ASSURR.DUEDATE
+
+   作為交易日期，不使用其他日期欄位。
+
+4. 到期日查詢使用：
+
+   FSPFLIB.ASPROD.OPTEXDT
+
+   不用 ASBDEM。直接在庫存記錄層級查到期日期。
+
+5. 日期格式規則：
+
+   - JSON：YYYY-MM-DD
+   - AS400 SQL：YYYYMMDD
+   - 使用者沒講年份時，優先順序：
+     this_year -> broadcast_filter_current_year -> datetime.now().year
+   - .env 目前設：THIS_YEAR=0、BROADCAST_FILTER_CURRENT_YEAR=0，代表走 runtime current year。
+
+6. Copilot / LLM 輸出 normalization 必須保留。
+
+   後端 `_coerce_ai_filter()` 會清洗：
+   - "any" -> null
+   - 0 -> null
+   - "" -> null
+   - 移除 summary
+   - schema 不允許多餘欄位
+
+7. JSON schema 空值要是 null，不要 0 或空字串。
+
+
+三、本輪完成的主要修改
+
+主要檔案：
+
+1. `src/cbas_linebot/features/broadcast/admin.py`
+
+   新增 / 修改內容：
+
+   - `_fetch_assurr_sellers()`
+   - `_fetch_assurr_sellers_all()`
+   - `_build_sell_detail_preview()`
+   - `_build_sell_detail_preview_all()`
+   - `_fetch_as400_holders_all()`
+   - `_build_preview_all()`
+   - `_is_top_inventory_query()`
+   - `_top_inventory_limit()`
+   - `_parse_small_chinese_number()`
+   - `_is_maturity_query()`
+   - `_maturity_months()`
+   - `_add_months()`
+   - `_as400_date()`
+   - `_fetch_as400_maturing_holders()`
+   - `_build_maturity_preview()`
+   - `_coerce_ai_filter()` normalization
+   - routing logic：
+     - maturity query -> ASPROD maturity preview
+     - sell detail query -> ASSURR preview
+     - top inventory query -> ASPROD ranking
+     - else -> ASPROD inventory preview
+
+2. `src/cbas_linebot/core/config.py`
+
+   新增 / 修改：
+
+   - `this_year`
+   - `broadcast_filter_current_year`
+
+3. `src/cbas_linebot/integrations/llm_providers/copilot_studio.py`
+
+   重點：
+
+   - Copilot Studio request body 會帶 `this_year`
+   - 支援彈性 provider / fallback
+
+4. `tools/validation/test_copilot_studio_llm_provider.py`
+
+   新增 regression tests，共 13 tests，目前全部 passing。
+
+5. `.env`
+
+   新增 / 調整：
+
+   - `THIS_YEAR=0`
+   - `BROADCAST_FILTER_CURRENT_YEAR=0`
+
+
+四、已驗證結果
+
+工作目錄：
+
+```bash
+cd /mnt/d/Claude_Code/Hermes/LineBot
+```
+
+測試狀態：
+
+```text
+13/13 passing in tools/validation/test_copilot_studio_llm_provider.py
+smoke imports OK
+```
+
+Admin：
+
+```text
+Port: 8002
+Health: OK
+```
+
+已 E2E 測過案例：
+
+1. 賣出明細 / ASSURR
+
+輸入：
+
+```text
+有交易日期在4/14前的康舒二的客戶名單
+```
+
+結果：
+
+```text
+source_table = FSPFLIB.ASSURR
+rows = 165
+```
+
+2. 單一標的庫存 / ASPROD
+
+輸入：
+
+```text
+十銓四庫存 5 張以上且有 Email 的客戶
+```
+
+結果：
+
+```text
+source_table = FSPFLIB.ASPROD
+rows = 6
+```
+
+3. 賣出張數篩選 / ASSURR
+
+輸入：
+
+```text
+今年4月賣出100張辛耘二的用戶
+```
+
+結果：
+
+```text
+source_table = FSPFLIB.ASSURR
+sold_qty = 100
+```
+
+4. 庫存最高
+
+輸入：
+
+```text
+截至今天為止 庫存最高的客戶
+```
+
+結果：
+
+```text
+rows = 1
+第一名：劉興漢，23304 張
+```
+
+5. 中文數字 / 前十名
+
+輸入：
+
+```text
+庫存排名前十的客戶
+```
+
+結果：
+
+```text
+中文「十」正確解析為 10
+rows = 10
+```
+
+6. 到期日 / ASPROD.OPTEXDT
+
+輸入：
+
+```text
+擁有三個月內就到期的標的的客戶
+```
+
+結果：
+
+```json
+{
+  "ok": true,
+  "source_table": "FSPFLIB.ASPROD",
+  "source_filter": "TXTYPE='ASO' AND OPTEXDT BETWEEN 20260602 AND 20260902",
+  "maturity_date_from": "2026-06-02",
+  "maturity_date_to": "2026-09-02",
+  "rows": 284,
+  "total_stor_qty": 12466
+}
+```
+
+第一筆範例：
+
+```json
+{
+  "CUSID": "A120070894",
+  "CUSNAME": "劉坤祥",
+  "StorQty": 123,
+  "MaturingSecurityCount": 4,
+  "MaturityDate": "20260624"
+}
+```
+
+
+五、AS400 資料表重點
+
+1. `FSPFLIB.ASPROD`
+
+用途：目前庫存。
+
+重要欄位：
+
+```text
+CUSID
+CBCODE
+STORQTY
+TXTYPE
+OPTEXDT
+```
+
+規則：
+
+```text
+TXTYPE = 'ASO'
+STORQTY <> 0
+```
+
+到期日查詢：
+
+```text
+OPTEXDT BETWEEN today AND today + N months
+```
+
+2. `FSPFLIB.ASSURR`
+
+用途：賣出明細。
+
+重要欄位：
+
+```text
+CUSID
+CBCODE
+DUEDATE
+DEUQTY
+```
+
+規則：
+
+```text
+DUEDATE = 交易日期
+DEUQTY = 賣出張數
+```
+
+3. `FSPFLIB.ASBDEM`
+
+用途：標的基本資料 / 名稱 lookup。
+
+重要欄位：
+
+```text
+BDE015 = 標的名稱
+```
+
+4. `FSPFLIB.FSPCS0M`
+
+用途：客戶主檔 / 客戶姓名與聯絡資料 join。
+
+
+六、Copilot Studio / Power Automate 相關
+
+Copilot Studio Agent：
+
+```text
+CBAS Broadcast Filter Parser
+```
+
+Power Automate HTTP Trigger URL：已存在於環境設定，handoff 不揭露。
+
+Timeout：
+
+```text
+90s
+```
+
+Fallback provider：
+
+```text
+OpenAI
+```
+
+本輪也簡化過 Agent Instructions / Power Automate message，從 8000+ 字縮到約 4500 字，合併重複邏輯。
+
+注意：Copilot 輸出不可信任時，後端 normalization 仍是必要防線，不要刪。
+
+
+七、目前 git 工作區狀態注意
+
+`git status --short` 顯示 repo 有很多既有 modified / deleted / untracked 檔案，不全是本輪造成。
+
+下一個 session 不要隨便清理、reset 或刪除這些檔案。
+
+本輪 Broadcast AI 篩選直接相關的 modified / created files：
+
+```text
+src/cbas_linebot/features/broadcast/admin.py
+src/cbas_linebot/core/config.py
+src/cbas_linebot/integrations/llm_providers/copilot_studio.py
+tools/validation/test_copilot_studio_llm_provider.py
+.env
+docs/handoff
+```
+
+若要 commit，請先跟 Wayne 確認 scope，避免把其他 pre-existing dirty changes 一起帶進去。
+
+
+八、下一輪可選工作
+
+目前沒有待辦 blocker。可選項如下：
+
+1. Power Automate Flow 前端顯示
+
+   若 Wayne 要 Flow UI 顯示新欄位，可以補：
+
+   ```text
+   maturity_date_from
+   maturity_date_to
+   source_filter
+   source_table
+   ```
+
+2. 批次發送套用相同篩選邏輯
+
+   已完成：LINE / Email send request 支援 `ai_filter_text`，正式送出前會重跑 AI filter preview 並只對勾選 recipients 發送。
+
+3. 到期日 + 庫存數量混合條件
+
+   例：
+
+   ```text
+   三個月內到期且庫存超過 100 張的客戶
+   ```
+
+   目前 maturity query 已能查到期日；若 Wayne 明確要求複合條件，需確認 `_build_maturity_preview()` 是否已完整套 min_inventory_qty / max_inventory_qty。
+
+4. 前端 regression
+
+   可以補小型 frontend / API regression script，避免未來改 prompt 或 UI 時破壞 broadcast AI filter。
+
+
+九、操作指令備忘
+
+重啟 Admin：
+
+```bash
+powershell.exe -ExecutionPolicy Bypass -File "D:\Claude_Code\Hermes\LineBot\scripts\restart_admin_only.ps1"
+```
+
+Health check：
+
+```bash
+/mnt/c/Windows/System32/curl.exe -sS http://127.0.0.1:8002/health
+```
+
+跑 regression test：
+
+```bash
+cmd.exe /C "cd /D D:\Claude_Code\Hermes\LineBot && set PYTHONPATH=src && D:\miniconda3\envs\cbasenv\python.exe tools\validation\test_copilot_studio_llm_provider.py"
+```
+
+測 AI filter endpoint 範例：
+
+```bash
+python - <<'PY'
+import json, pathlib, subprocess
+base = pathlib.Path('/mnt/c/Users/wayne.huang/AppData/Local/Temp/cbas_ai_tests')
+base.mkdir(parents=True, exist_ok=True)
+req = base / 'req.json'
+out = base / 'out.json'
+req.write_text(json.dumps({
+    'text': '擁有三個月內就到期的標的的客戶',
+    'this_year': 2026,
+    'current_year': 2026,
+}, ensure_ascii=False), encoding='utf-8')
+cmd = [
+    '/mnt/c/Windows/System32/curl.exe', '-sS', '--max-time', '180',
+    '-H', 'Content-Type: application/json; charset=utf-8',
+    '--data-binary', '@C:\\Users\\wayne.huang\\AppData\\Local\\Temp\\cbas_ai_tests\\req.json',
+    'http://127.0.0.1:8002/api/broadcast/ai/filter',
+]
+with out.open('wb') as f:
+    subprocess.run(cmd, stdout=f, check=False)
+data = json.loads(out.read_text(encoding='utf-8'))
+print(json.dumps({
+    'ok': data.get('ok'),
+    'source_table': data.get('source_table'),
+    'source_filter': data.get('source_filter'),
+    'maturity_date_from': data.get('maturity_date_from'),
+    'maturity_date_to': data.get('maturity_date_to'),
+    'rows': len(data.get('rows') or []),
+    'total_stor_qty': data.get('total_stor_qty'),
+}, ensure_ascii=False, indent=2))
+PY
+```
+
+
+十、Wayne 偏好 / 安全注意
+
+1. 回覆使用繁體中文、簡潔。
+2. CBAS / production / trading 預設 read-only，除非 Wayne 明確要求修復。
+3. 避免未批准的 live orders、restart、kill、通知、webhook、test order CSV。
+4. Admin 現在應跑 direct canonical runtime：
+
+   ```text
+   python -m cbas_linebot.cli.run_admin
+   ```
+
+   不要切回 prototype bridge。
+
+5. Port 8002 是 Admin；LineBot bot 仍是 port 8000。
+6. 日期解析不要 hardcode 年份；month/day-only 要用 runtime this_year。
+
+--- END HANDOFF ---
+
+======================================================================
+Handoff｜AI損益分析「至今」語義 + drawer UI 最終修正
+日期：2026-06-03 09:20 CST
+專案路徑：D:\Claude_Code\Hermes\LineBot
+WSL 路徑：/mnt/d/Claude_Code/Hermes/LineBot
+Admin：port 8002，已重啟，PID 4764，/health 200 OK
+======================================================================
+
+## Active Task / 下一個 session 直接接這裡
+
+Wayne 要 restart session。本輪已完成 AI損益分析頁面的「至今」時間語義修正與 drawer UI 調整；下一個 session 若繼續，先驗證畫面即可，不需要重做邏輯。
+
+最新使用者明確覆蓋先前偏好：
+
+```text
+未實現損益一律用「未實現」，不要用「年度未實現」
+```
+
+所以雖然舊記憶/舊 handoff 曾寫 Wayne 選過「年度未實現」，目前最新口徑以本句為準：drawer/backend Type 顯示 `未實現`。
+
+## 本輪完成內容
+
+### 1. 「至今」時間語義修正
+
+修正前：
+
+```text
+使用者問：「至今誰實物履約的損益最高」
+系統錯誤理解為：2026 年度查詢
+```
+
+修正後：
+
+```text
+單獨「至今 / 迄今 / 到現在 / 到今天 / 截至今天」
+=> time_scope = historical_to_date
+=> year = null
+=> period_start = null
+=> period_end = 今天，例如 20260603
+```
+
+另外支援：
+
+```text
+今年至今
+=> time_scope = year_to_date
+=> year = runtime this_year/current_year
+=> period_start = YYYY0101
+=> period_end = 今天
+
+2025年至今
+=> time_scope = year_to_date
+=> year = 2025
+=> period_start = 20250101
+=> period_end = 今天
+
+2026賺最多的人前10名
+=> time_scope = year
+=> year = 2026
+=> period_start = 20260101
+=> period_end = 20261231
+```
+
+實作位置：
+
+```text
+src/cbas_linebot/features/analytics/pnl.py
+- parse_pnl_query()
+- PNL_QUERY_JSON_SCHEMA
+- _sanitize_pnl_parse()
+- parse_pnl_query_ai() system prompt
+```
+
+### 2. 後端查詢區間修正
+
+實作位置：
+
+```text
+src/cbas_linebot/features/analytics/admin.py
+```
+
+新增/修改：
+
+```text
+_query_bounds(parsed)
+_effective_year(parsed)
+_build_realized_pnl_sql(parsed) 改吃 period_start / period_end
+_build_physical_rows_sql(parsed) 改吃 period_start / period_end
+_build_unrealized_rows_sql(parsed) 改用 period_end
+_build_unrealized_sales_sql(parsed) 改用 period_end
+_fetch_unrealized_price_map(..., period_end=...)
+_unrealized_contract_components(..., period_end=...)
+_compute_unrealized_pnl(..., period_end=...)
+_compute_unrealized_detail_rows(..., period_end=...)
+_fetch_pnl_summary(parsed) 依 metric/time_scope 避免不必要查詢
+_fetch_pnl_detail(..., period_start, period_end, time_scope, metric)
+/api/analytics/pnl/detail 新增 query params：period_start, period_end, time_scope, metric
+```
+
+關鍵行為：
+
+```text
+若 time_scope = historical_to_date 且 metric = physical_pnl：
+- summary 只查 physical component
+- 不查 realized/unrealized
+- 不打 CMoney 未實現價格查詢
+- detail drawer 只展開實物履約明細
+```
+
+這避免「至今實物履約」被錯誤帶入 2026 年度未實現邏輯。
+
+### 3. drawer UI 最終調整
+
+Wayne 要求：
+
+```text
+已實現：綠色
+實物履約：藍色
+未實現：黃色
+Type 欄加寬，實物履約四字不可換行
+Pnl 負數改紅色
+未實現損益一律用「未實現」
+```
+
+實作位置：
+
+```text
+src/cbas_linebot/api/templates/dashboard.html
+```
+
+完成：
+
+```text
+.pnl-row-realized / .pnl-type.realized 改綠色
+.pnl-row-physical / .pnl-type.physical 改藍色
+.pnl-row-unrealized 維持黃色
+.pnl-detail-table first column min-width:96px + nowrap
+.pnl-type white-space:nowrap
+.pnl-neg 負數紅色
+renderPnlDetailTable() 對 Pnl < 0 加 pnl-neg
+renderPnlDetailDrawer() 顯示「區間」而不是固定「年度」
+openPnlDetail() 會把 year/period_start/period_end/time_scope/metric 傳給 detail endpoint
+```
+
+### 4. 「未實現」label 修正
+
+後端 detail row 已改：
+
+```text
+Type = 未實現
+```
+
+位置：
+
+```text
+src/cbas_linebot/features/analytics/admin.py
+_compute_unrealized_detail_rows()
+```
+
+也同步 patch skill：
+
+```text
+cbas-pnl-analysis skill：For unrealized detail rows -> Backend and drawer/display Type should show 未實現
+```
+
+## 驗證狀態
+
+### Syntax / JS
+
+```text
+python3 -m py_compile src/cbas_linebot/features/analytics/admin.py src/cbas_linebot/features/analytics/pnl.py
+=> OK
+
+node --check /tmp/dashboard.js
+=> OK
+```
+
+### Regression tests
+
+因 WSL 環境缺 `libodbc.so.2`，測試時建立 temporary pyodbc stub：
+
+```text
+/tmp/pyodbc_stub/pyodbc.py
+```
+
+並用 uv 補 requests/pandas。
+
+已通過：
+
+```text
+PYTHONPATH=/tmp/pyodbc_stub:src uv run --extra dev --with requests --with pandas pytest \
+  tools/validation/test_pnl_analytics.py \
+  tools/validation/test_admin_dashboard_ui_static.py \
+  tools/validation/test_copilot_studio_llm_provider.py -q
+
+=> 42 passed
+```
+
+注意：full `tools/validation` 在此 WSL session 會因 `python-docx` 缺失而 collection error，非本輪變更造成。
+
+### Parser smoke
+
+用 deterministic parser 驗證：
+
+```text
+至今誰實物履約的損益最高
+=> {'year': None, 'period_start': None, 'period_end': '20260603', 'time_scope': 'historical_to_date', 'metric': 'physical_pnl'}
+
+今年至今賺最多的人
+=> 20260101 ~ 20260603, time_scope=year_to_date
+
+2025年至今賺最多的人
+=> 20250101 ~ 20260603, time_scope=year_to_date
+
+2026賺最多的人前10名
+=> 20260101 ~ 20261231, time_scope=year
+```
+
+### Live Admin smoke
+
+重啟指令已跑：
+
+```text
+cmd.exe /C "powershell -ExecutionPolicy Bypass -File D:\\Claude_Code\\Hermes\\LineBot\\scripts\\restart_admin_only.ps1"
+```
+
+結果：
+
+```text
+Admin port 8002 listening
+PID 4764
+/health HTTP 200 OK
+```
+
+Live query smoke：
+
+```text
+POST /api/analytics/pnl/ai
+text = 至今誰實物履約的損益最高
+```
+
+回傳重點：
+
+```json
+{
+  "status": "ok",
+  "parsed": {
+    "year": null,
+    "period_start": null,
+    "period_end": "20260603",
+    "time_scope": "historical_to_date",
+    "metric": "physical_pnl",
+    "ranking": "desc"
+  },
+  "rows": [
+    {
+      "CUSID": "V120801271",
+      "PhysicalPnl": 1279024118,
+      "TotalPnl": 1279024118
+    }
+  ]
+}
+```
+
+Detail smoke：
+
+```text
+GET /api/analytics/pnl/detail?cusid=V120801271&period_end=20260603&time_scope=historical_to_date&metric=physical_pnl
+=> ok=True, rows=9
+第一筆 Type=實物履約, TradeDate=20250114, SecurityCode=99392, Qty=100, Pnl=-989435, Warning空白
+```
+
+## 重要 caveat
+
+1. 這輪 live smoke 的 PowerShell 中文輸出有 encoding mojibake，但 parsed JSON 正確；不是邏輯錯誤。
+2. WSL 無法直接連 Windows localhost 8002 時，用 `powershell.exe` / `curl.exe` 在 Windows 端打 endpoint 較穩。
+3. 我曾產生暫存檔：
+
+```text
+D:\Claude_Code\Hermes\LineBot\tmp_pnl_detail.json
+/mnt/d/Claude_Code/Hermes/LineBot/tmp_pnl_detail.json
+```
+
+刪除指令被系統阻擋，所以尚未刪。下一個 session 可以在 Wayne 同意或正常檔案清理時刪掉；不要用 destructive reset。
+
+## Modified files 本輪相關
+
+```text
+src/cbas_linebot/features/analytics/pnl.py
+src/cbas_linebot/features/analytics/admin.py
+src/cbas_linebot/api/templates/dashboard.html
+tools/validation/test_pnl_analytics.py
+tools/validation/test_admin_dashboard_ui_static.py
+docs/handoff
+```
+
+另已更新技能：
+
+```text
+~/.hermes/skills/software-development/cbas-pnl-analysis/SKILL.md
+```
+
+## Git 狀態注意
+
+`git status --short` 顯示這些檔在目前 repo 狀態為 modified/untracked；不要亂 reset：
+
+```text
+M  src/cbas_linebot/api/templates/dashboard.html
+?? docs/handoff
+?? src/cbas_linebot/features/analytics/admin.py
+?? src/cbas_linebot/features/analytics/pnl.py
+?? tools/validation/test_admin_dashboard_ui_static.py
+?? tools/validation/test_pnl_analytics.py
+```
+
+這個 repo 本來就有不少既有 dirty/untracked 狀態；下一個 session 若要 commit，先跟 Wayne 確認 commit scope。
+
+## 後續建議
+
+下一個 session 建議先做三件事：
+
+1. 打開 Admin UI 實測：
+
+```text
+AI損益分析 -> 輸入：至今誰實物履約的損益最高
+```
+
+確認：
+
+```text
+結果區間顯示「歷史至 20260603」
+點第一名開 drawer
+drawer 只顯示實物履約明細
+實物履約 Type 是藍色
+負數 Pnl 是紅色
+```
+
+2. 再測年度查詢：
+
+```text
+2026賺最多的人前10名
+```
+
+確認年度查詢仍有已實現/未實現/實物履約三段加總。
+
+3. 若 Wayne 要，清理暫存檔：
+
+```text
+D:\Claude_Code\Hermes\LineBot\tmp_pnl_detail.json
+```
+
+--- END 2026-06-03 AI損益 handoff ---
+

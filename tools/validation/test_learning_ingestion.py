@@ -56,5 +56,5 @@ def test_history_csv_miner_outputs_pending_review_candidates(tmp_path: Path):
     assert candidate.status == "pending"
     assert candidate.question == "請問如何查詢庫存？"
     assert candidate.answer == "請到功能選單點選庫存查詢，即可查看目前庫存。"
-    assert candidate.source_kind == "history_csv"
+    assert candidate.source_kind == "chat_csv"
     assert candidate.risk_level == "medium"

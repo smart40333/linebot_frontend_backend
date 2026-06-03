@@ -6,7 +6,7 @@ webhook traffic. Every external boundary is monkey-patched:
   * line_client.push_text              → captured into a list
   * teams_client.relay                 → forced success / failure
   * MessageLog / Task / OrderLog repos → in-memory fakes
-  * search_faq / search_history        → controlled returns
+  * search_faq                          → controlled returns
   * openai_client.chat                 → canned response
   * settings.csv_output_path           → tmp_path / "csv" / "dry_run"
 
@@ -15,7 +15,7 @@ Scenarios (mapped to user request A-G):
     B. Order all-in-one        (CSV produced, NO customer push)
     C. Order multi-turn        (slot-fill merge over two turns)
     D. Fuzzy CB confirmation   (no exact match → ask, no premature CSV)
-    E. FAQ approved-only       (search_history MUST NOT be called)
+    E. FAQ approved-only       (raw chat search removed)
     F. Settlement Teams        (success → "已轉達"; failure → softer reply)
     G. CB_Info freshness       (env_check has the guard; logical assert here)
 """
@@ -663,13 +663,12 @@ async def test_D_new_name_replaces_candidates(monkeypatch, tmp_path):
     assert saved[0]["original_query"] == "統一企業可轉債"
 
 
-# ─── Scenario E: FAQ approved-only — search_history must NOT be called ──
+# ─── Scenario E: FAQ approved-only — no raw chat fallback ────────────────
 
 @pytest.mark.asyncio
 async def test_E_faq_approved_high_score_logs_without_push(monkeypatch):
-    """High-score FAQ match → answer is logged, NEVER search_history or LINE-push."""
+    """High-score FAQ match → answer is logged and never LINE-pushed."""
     from cbas_linebot.features.faq import handler as faq_handler
-    from cbas_linebot.features.faq import search as faq_search
     from cbas_linebot.integrations import openai_client
     from cbas_linebot.intents import Intent, IntentResult
     from cbas_linebot.storage.repos import message_log, task as task_repo
@@ -684,12 +683,6 @@ async def test_E_faq_approved_high_score_logs_without_push(monkeypatch):
             "score": 0.92,
         }]}
 
-    async def fake_search_history(*args, **kwargs):
-        store.history_search_calls.append((args, kwargs))
-        raise AssertionError(
-            "FAQ handler MUST NOT call search_history for customer-facing answers"
-        )
-
     async def fake_chat(**kwargs):
         return {"choices": [{"message": {"content": "請傳「買 代號 張數 價格」即可。"}}]}
 
@@ -703,7 +696,6 @@ async def test_E_faq_approved_high_score_logs_without_push(monkeypatch):
         store.task_closes.append((task_id, status))
 
     monkeypatch.setattr(faq_handler, "search_faq", fake_search_faq)
-    monkeypatch.setattr(faq_search, "search_history", fake_search_history)
     monkeypatch.setattr(openai_client, "chat", fake_chat)
     monkeypatch.setattr(faq_handler.openai_client, "chat", fake_chat)
     monkeypatch.setattr(message_log, "insert", fake_msglog)
@@ -717,9 +709,6 @@ async def test_E_faq_approved_high_score_logs_without_push(monkeypatch):
         cusid="E_DRYRUN", cusname="DRY", task_id=5005,
     )
 
-    assert store.history_search_calls == [], (
-        "search_history must never be called for customer-facing answers"
-    )
     assert store.push_texts == []
     assert any("買 代號 張數 價格" in row.get("content", "") for row in store.message_log)
     assert any(s == (5005, "done") for s in store.task_closes)
@@ -727,9 +716,8 @@ async def test_E_faq_approved_high_score_logs_without_push(monkeypatch):
 
 @pytest.mark.asyncio
 async def test_E_faq_low_score_handsoff_no_history_fallback(monkeypatch):
-    """Low-score FAQ → handoff text is logged, no LINE push/history fallback."""
+    """Low-score FAQ → handoff text is logged, no LINE push or fallback."""
     from cbas_linebot.features.faq import handler as faq_handler
-    from cbas_linebot.features.faq import search as faq_search
     from cbas_linebot.intents import Intent, IntentResult
     from cbas_linebot.storage.repos import handoff_log, message_log, task as task_repo
 
@@ -741,9 +729,8 @@ async def test_E_faq_low_score_handsoff_no_history_fallback(monkeypatch):
             "faq_id": 9, "question": "?", "answer": "?", "score": 0.31,
         }]}
 
-    async def fake_search_history(*args, **kwargs):
-        store.history_search_calls.append((args, kwargs))
-        raise AssertionError("history must not be searched")
+    async def fake_keyword_search(q, limit=1):
+        return []
 
     async def fake_handoff(**kwargs):
         store.handoffs.append(kwargs); return 1
@@ -758,7 +745,7 @@ async def test_E_faq_low_score_handsoff_no_history_fallback(monkeypatch):
         store.task_closes.append((task_id, status))
 
     monkeypatch.setattr(faq_handler, "search_faq", fake_search_faq)
-    monkeypatch.setattr(faq_search, "search_history", fake_search_history)
+    monkeypatch.setattr(faq_handler.faq_repo, "faq_keyword_search", fake_keyword_search)
     monkeypatch.setattr(handoff_log, "insert", fake_handoff)
     monkeypatch.setattr(faq_handler.handoff_log, "insert", fake_handoff)
     monkeypatch.setattr(message_log, "insert", fake_msglog)
@@ -772,7 +759,6 @@ async def test_E_faq_low_score_handsoff_no_history_fallback(monkeypatch):
         cusid="E_DRYRUN", cusname="DRY", task_id=5006,
     )
 
-    assert store.history_search_calls == []
     assert store.handoffs and "low confidence" in store.handoffs[0]["reason"]
     assert store.push_texts == []
     assert any(
@@ -782,13 +768,12 @@ async def test_E_faq_low_score_handsoff_no_history_fallback(monkeypatch):
     assert any(s == (5006, "handoff") for s in store.task_closes)
 
 
-def test_E_faq_handler_does_not_import_search_history():
-    """Static guard: faq.handler module must not bind `search_history`."""
+def test_E_faq_search_module_has_no_raw_chat_search():
+    """Static guard: runtime FAQ search exposes approved FAQ search only."""
     import importlib
-    mod = importlib.import_module("cbas_linebot.features.faq.handler")
-    assert not hasattr(mod, "search_history"), (
-        "faq.handler must NOT import search_history (P0.4 invariant)"
-    )
+    mod = importlib.import_module("cbas_linebot.features.faq.search")
+    assert hasattr(mod, "search_faq")
+    assert not any(name.startswith("search_") and name != "search_faq" for name in dir(mod))
 
 
 # ─── Scenario F: Settlement Teams success / failure ─────────────────────

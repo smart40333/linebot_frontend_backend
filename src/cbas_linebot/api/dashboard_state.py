@@ -41,7 +41,7 @@ class _UnboundRing:
             "line_id": line_id,
             "display_name": display_name or line_id[:12],
             "last_seen_dt": now,
-            "last_seen": now.strftime("%H:%M:%S"),
+            "last_seen": now.strftime("%H:%M"),
         }
         # cap size
         while len(self._items) > self._max:

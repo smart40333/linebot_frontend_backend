@@ -40,10 +40,23 @@ class Settings(BaseSettings):
     openai_base_url: str = "https://api.openai.com/v1"
     openai_chat_model: str = "gpt-4o"
     openai_cheap_model: str = "gpt-4o-mini"
+    # Intent routing/classification should not use the cheapest model; false
+    # routing sends quota/order/account workflows into the wrong UI queues.
+    openai_classifier_model: str = "gpt-4o"
     # Identity binding is high-friction and should not share the weakest/cheap
     # router by default. Override with OPENAI_IDENTITY_MODEL in .env if needed.
     openai_identity_model: str = "gpt-4.1-mini"
     openai_embedding_model: str = "text-embedding-3-small"
+
+    # Broadcast natural-language filter LLM provider.
+    # Supported values: openai, copilot_studio. Provider-specific secrets stay in .env.
+    broadcast_filter_llm_provider: str = "openai"
+    copilot_studio_broadcast_filter_url: str = ""
+    copilot_studio_timeout_seconds: int = 90
+    # 0 means use runtime current year; set THIS_YEAR only when deterministic year parsing is needed.
+    this_year: int = 0
+    # Backward-compatible alias for older .env files; prefer THIS_YEAR going forward.
+    broadcast_filter_current_year: int = 0
 
     # MSSQL — bot-owned. NOTE: user / password come from .env only.
     linebot_db_server: str = ""

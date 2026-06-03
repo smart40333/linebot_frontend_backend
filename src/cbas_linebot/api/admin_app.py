@@ -14,8 +14,13 @@ Layout:
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
+import os
+import sqlite3
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 
 from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
@@ -25,6 +30,8 @@ from pydantic import BaseModel
 
 from cbas_linebot.api.dashboard_state import broadcaster, unbound_ring
 from cbas_linebot.core.logging import setup_logging
+from cbas_linebot.features.broadcast.admin import router as broadcast_router
+from cbas_linebot.features.analytics.admin import router as analytics_pnl_router
 from cbas_linebot.features.faq.admin import router as faq_router
 from cbas_linebot.features.identity import scheduler as identity_scheduler
 from cbas_linebot.features.identity.admin import router as identity_router
@@ -64,6 +71,8 @@ app.include_router(monitors_router)
 app.include_router(quota_router)
 app.include_router(settlement_router)
 app.include_router(faq_router)
+app.include_router(broadcast_router)
+app.include_router(analytics_pnl_router)
 
 DASHBOARD_HTML = (Path(__file__).parent / "templates" / "dashboard.html").read_text(
     encoding="utf-8"
@@ -80,6 +89,7 @@ async def dashboard():
 @app.get("/health")
 async def health():
     return {"status": "ok", "service": "cbas-linebot-admin",
+            "source": "direct_admin_app",
             "ws_clients": broadcaster.client_count,
             "unbound_size": len(unbound_ring),
             "scheduler_next_runs": identity_scheduler.next_run_times()}
@@ -179,15 +189,236 @@ async def customer_inventory(
 async def dashboard_modules():
     return {
         "tabs": [
-            {"key": "overview", "label": "Dashboard / 總覽", "status": "live"},
-            {"key": "faq-learning", "label": "FAQ 學習", "status": "template"},
-            {"key": "inventory", "label": "客戶庫存 / 額度", "status": "live"},
-            {"key": "orders", "label": "下單", "status": "partial"},
-            {"key": "teams", "label": "Teams / Settlement", "status": "deferred"},
-            {"key": "monitors", "label": "133008 / 105070", "status": "live"},
-            {"key": "system", "label": "System / Logs", "status": "partial"},
+            {"key": "overview", "label": "Overview", "status": "direct"},
+            {"key": "identity", "label": "LINE帳號綁定", "status": "direct"},
+            {"key": "quota", "label": "額度詢問", "status": "direct"},
+            {"key": "monitors", "label": "在途/處置股", "status": "direct"},
+            {"key": "orders", "label": "產csv檔", "status": "direct"},
+            {"key": "rag", "label": "RAG檢索學習", "status": "direct"},
+            {"key": "logs", "label": "Logs", "status": "direct"},
         ]
     }
+
+
+
+@app.get("/api/system/secrets/status")
+async def secrets_status():
+    keys = [
+        "LINE_CHANNEL_SECRET", "LINE_CHANNEL_TOKEN", "OPENAI_API_KEY",
+        "LINEBOT_DB_SERVER", "LINEBOT_DB_NAME", "LINEBOT_DB_USER",
+        "CBAS_DB_SERVER", "CBAS_DB_NAME", "CBAS_DB_USER",
+        "AS400_DSN", "AS400_USER", "BOT_HOST", "BOT_PORT",
+        "ADMIN_HOST", "ADMIN_PORT",
+    ]
+    loaded = [{"key": k, "present": bool(os.getenv(k, "").strip()), "length": len(os.getenv(k, ""))} for k in keys]
+    return {"loaded_keys": loaded, "missing_keys": [x["key"] for x in loaded if not x["present"]], "note": "Values are masked."}
+
+
+def safe_stat(path: str) -> dict:
+    p = Path(path)
+    try:
+        st = p.stat()
+        mtime = datetime.fromtimestamp(st.st_mtime)
+        return {"path": path, "exists": True, "size": st.st_size, "mtime": mtime, "age_minutes": round((datetime.now() - mtime).total_seconds() / 60, 1)}
+    except Exception as exc:
+        return {"path": path, "exists": False, "error": exc.__class__.__name__}
+
+
+def tail_file(path: str, max_lines: int = 80) -> list[str]:
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            return [line.rstrip("\n") for line in f.readlines()[-max_lines:]]
+    except Exception:
+        return []
+
+
+def latest_line_matching(lines: list[str], needles: list[str]) -> str:
+    low_needles = [n.lower() for n in needles]
+    for line in reversed(lines):
+        low = line.lower()
+        if any(n in low for n in low_needles):
+            return line
+    return ""
+
+
+def status_from_age(age_min, warn_min: float, fail_min: float) -> str:
+    if age_min is None:
+        return "unknown"
+    if age_min <= warn_min:
+        return "ok"
+    if age_min <= fail_min:
+        return "stale"
+    return "error"
+
+
+PROCESS_MONITOR_DB = r"\\10.72.228.121\Py_Project\Process_Monitor\deploy_121\monitor.db"
+LINE_PUSH_LOG = r"\\10.72.228.121\Py_Project\Line\monitor.log"
+FTP_SCRIPT = r"\\10.72.232.190\Py_Project\CBAS_Web\CB_web_ftp_upload_Wayne.py"
+HEATMAP_LOG = r"\\10.72.232.190\Py_Project\CBAS_Web\Heatmap\heatmap.log"
+HEATMAP_HTML_DIR = r"\\10.72.232.190\cbas\OfficialWebSite\HeatMap"
+CUSTOMER_POS_SCRIPT = r"\\10.72.232.190\Py_Project\CBAS_Daily_Routine\CustomerPositionsConsolidated_v2.py"
+CONTROL_TABLE_SCRIPT = r"\\10.72.232.190\Py_Project\CBAS_Daily_Routine\controlTableFinal.py"
+
+
+def process_monitor_latest(machine_name: str = "Trading-121") -> dict:
+    if not Path(PROCESS_MONITOR_DB).exists():
+        return {"ok": False, "error": "monitor.db not found", "path": PROCESS_MONITOR_DB}
+    try:
+        conn = sqlite3.connect(PROCESS_MONITOR_DB)
+        conn.row_factory = sqlite3.Row
+        row = conn.execute(
+            "SELECT machine_name, machine_ip, timestamp, payload FROM heartbeats WHERE machine_name = ? ORDER BY id DESC LIMIT 1",
+            (machine_name,),
+        ).fetchone()
+        conn.close()
+        if not row:
+            return {"ok": False, "error": "no heartbeat", "path": PROCESS_MONITOR_DB}
+        return {"ok": True, "timestamp": row["timestamp"], "payload": json.loads(row["payload"]), "path": PROCESS_MONITOR_DB}
+    except Exception as exc:
+        return {"ok": False, "error": f"{exc.__class__.__name__}: {exc}", "path": PROCESS_MONITOR_DB}
+
+
+def find_process(payload: dict, name: str) -> dict | None:
+    for proc in payload.get("processes", []) or []:
+        if proc.get("name") == name:
+            return proc
+    return None
+
+
+def script_status_from_logs(name: str, script: str, log_path: str | None = None, warn_min: int = 1440) -> dict:
+    stat = safe_stat(script)
+    lines = tail_file(log_path, 120) if log_path else []
+    latest_error = latest_line_matching(lines, ["error", "exception", "failed", "失敗", "錯誤", "異常"])
+    latest_success = latest_line_matching(lines, ["success", "finished", "completed", "上傳完成", "正常", "成功", "寄送"])
+    log_stat = safe_stat(log_path) if log_path else {}
+    age = log_stat.get("age_minutes") if log_stat.get("exists") else stat.get("age_minutes")
+    return {
+        "name": name,
+        "status": status_from_age(age if isinstance(age, (int, float)) else None, warn_min, warn_min * 2),
+        "script": script,
+        "script_stat": stat,
+        "log_path": log_path or "",
+        "log_stat": log_stat,
+        "last_success": latest_success,
+        "latest_error": latest_error,
+        "source": script,
+        "next_action": "檢查 log 最新時間與錯誤；正式串接時改讀結構化 run log",
+    }
+
+
+@app.get("/api/system/line-push-order-fill/status")
+async def line_push_status():
+    hb = await run_blocking(process_monitor_latest)
+    proc = find_process(hb.get("payload", {}), "0830 Line Push Noti") if hb.get("ok") else None
+    lines = tail_file(LINE_PUSH_LOG, 160)
+    hb_time = hb.get("timestamp")
+    age_min = None
+    try:
+        age_min = (datetime.now() - datetime.fromisoformat(str(hb_time))).total_seconds() / 60
+    except Exception:
+        pass
+    return {
+        "name": "Line推播委託成交功能",
+        "status": "ok" if proc and proc.get("running") else ("stale" if hb.get("ok") else "unknown"),
+        "running": bool(proc and proc.get("running")),
+        "process": proc or {},
+        "last_heartbeat": hb_time,
+        "heartbeat_age_minutes": round(age_min, 1) if age_min is not None else None,
+        "last_success": latest_line_matching(lines, ["push", "sent", "success", "成交", "委託", "正常", "完成"]),
+        "latest_error": latest_line_matching(lines, ["error", "exception", "failed", "失敗", "錯誤", "異常"]),
+        "source": r"\\10.72.228.121\Py_Project\Process_Monitor\deploy_121\wrappers\wrapper_line.py -> C:\Py_Project\Line\cbas_monitor.py",
+        "log_path": LINE_PUSH_LOG,
+        "monitor_db": PROCESS_MONITOR_DB,
+        "next_action": "若交易時段 running=false 或 heartbeat stale，檢查 121 的 Process_Monitor 視窗與 cbas_monitor.py log",
+    }
+
+
+@app.get("/api/system/ftp-upload/status")
+async def ftp_upload_status():
+    return script_status_from_logs("ftp上傳狀態", FTP_SCRIPT, None, warn_min=24 * 60)
+
+
+@app.get("/api/system/heatmap/status")
+async def heatmap_status():
+    expected = ["CB.html", "CB(ave_q).html", "CB(transactions).html", "CB_Stock.html", "Stock.html", "Stock_Futures.html"]
+    files = [safe_stat(str(Path(HEATMAP_HTML_DIR) / name)) for name in expected]
+    missing = [f for f in files if not f.get("exists")]
+    stale = [f for f in files if f.get("exists") and isinstance(f.get("age_minutes"), (int, float)) and f["age_minutes"] > 30]
+    lines = tail_file(HEATMAP_LOG, 120)
+    return {
+        "name": "熱力圖上傳狀態",
+        "status": "ok" if not missing and not stale else ("stale" if stale else "error"),
+        "script": r"\\10.72.232.190\Py_Project\CBAS_Web\Heatmap\heatmap_launcher.py",
+        "log_path": HEATMAP_LOG,
+        "last_success": latest_line_matching(lines, ["HTML", "正常", "通過", "success"]),
+        "latest_error": latest_line_matching(lines, ["error", "failed", "異常", "錯誤"]),
+        "files": files,
+        "missing_count": len(missing),
+        "stale_count": len(stale),
+        "source": HEATMAP_HTML_DIR,
+        "next_action": "若 stale/missing，檢查 heatmap.log、DQ2、CB_Heatmap_Wayne_v2.py 是否仍在執行",
+    }
+
+
+@app.get("/api/system/customer-positions/status")
+async def customer_positions_status():
+    return script_status_from_logs("客戶部位表產+寄", CUSTOMER_POS_SCRIPT, None, warn_min=24 * 60)
+
+
+@app.get("/api/system/control-table/status")
+async def control_table_status():
+    return script_status_from_logs("控管表產+寄", CONTROL_TABLE_SCRIPT, None, warn_min=24 * 60)
+
+
+@app.get("/api/system/n8n/recent")
+async def n8n_recent():
+    root = Path(r"\\10.72.232.190\Claude_Code\_STARTUP\n8n")
+    files = [safe_stat(str(root / name)) for name in ["wf_list.json", "tmp_exec.json", "tmp_err.json", "README.md", "start.ps1"]]
+    newest = min((f.get("age_minutes") for f in files if isinstance(f.get("age_minutes"), (int, float))), default=None)
+    return {
+        "name": "n8n近期執行狀況",
+        "status": status_from_age(newest, 24 * 60, 72 * 60),
+        "root": str(root),
+        "files": files,
+        "last_success": "read-only file freshness check",
+        "latest_error": "",
+        "source": str(root),
+        "next_action": "正式版建議接 n8n REST API /executions 取得最近 workflow success/error",
+    }
+
+
+@app.get("/api/system/linebot/status")
+async def linebot_status():
+    return await health()
+
+
+@app.get("/api/system/admin/status")
+async def admin_status():
+    return {"name": "Admin Board狀態", "status": "ok", "service": "cbas-linebot-admin", "source": "direct_admin_app", "next_action": "Direct canonical Admin runtime on port 8002"}
+
+
+@app.get("/api/system/overview-watch")
+async def overview_watch():
+    statuses = await asyncio.gather(
+        line_push_status(),
+        n8n_recent(),
+        ftp_upload_status(),
+        heatmap_status(),
+        customer_positions_status(),
+        control_table_status(),
+        health(),
+        admin_status(),
+        return_exceptions=True,
+    )
+    rows = []
+    for item in statuses:
+        if isinstance(item, Exception):
+            rows.append({"name": "overview item", "status": "error", "latest_error": f"{item.__class__.__name__}: {item}", "source": "direct_admin_app", "next_action": "檢查 endpoint exception"})
+        elif isinstance(item, dict) and "service" in item:
+            rows.append({"name": "LineBot / Admin Health", "status": item.get("status", "unknown"), "last_success": item.get("service", ""), "latest_error": "", "source": item.get("source", "direct_admin_app"), "next_action": "Direct Admin health"})
+        else:
+            rows.append(item)
+    return {"rows": rows, "count": len(rows), "source": "direct_admin_app"}
 
 
 # ---------- cross-cutting audit ----------------------------------------

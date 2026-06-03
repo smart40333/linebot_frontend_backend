@@ -56,6 +56,48 @@ _RX_SIDE_CODE_PRICE_STAR_QTY = re.compile(
     r"(?P<qty>\d+)\s*(?:張)?\s*$",
     re.IGNORECASE,
 )
+_RX_SIDE_STAR_QTY_AT_PRICE = re.compile(
+    r"(?P<side>買進|買|賣出|賣|buy|sell|B|S)\s*[＊*xX]\s*"
+    r"(?P<qty>\d+)\s*[@＠]\s*(?P<price>\d+(?:\.\d+)?)",
+    re.IGNORECASE,
+)
+
+
+def looks_like_orderish_text(text: str) -> bool:
+    """Return True for customer text that is clearly an order instruction.
+
+    This intentionally catches multi-line order sheets and trader shorthand that
+    the single-order parser cannot fully turn into one `IntentResult`, because
+    identity gates must not consume those messages or push identity replies.
+    Examples from production incidents:
+    - ``66702復盛應用二 <> S*5@120.0 改價119.05``
+    - many lines like ``16095   B*20@101.05`` / ``140202 S*22@101.45``
+    """
+    raw = (text or "").strip()
+    if not raw:
+        return False
+    if build_orderish_intent(raw) is not None:
+        return True
+
+    orderish_lines = 0
+    for line in raw.splitlines():
+        s = line.strip()
+        if not s:
+            continue
+        has_code = bool(re.search(r"\b\d{4,6}\b", s))
+        has_side_qty_price = bool(_RX_SIDE_STAR_QTY_AT_PRICE.search(s))
+        has_side = bool(_RX_EXPLICIT_BUY.search(s) or _RX_EXPLICIT_SELL.search(s))
+        has_at_price = bool(re.search(r"[@＠]\s*\d+(?:\.\d+)?", s))
+        if has_code and (has_side_qty_price or (has_side and has_at_price)):
+            orderish_lines += 1
+
+    if orderish_lines >= 1 and len(raw.splitlines()) <= 3:
+        return True
+    if orderish_lines >= 2:
+        return True
+    if orderish_lines >= 1 and any(k in raw for k in ("委託", "改價", "漲跌幅", "不掛")):
+        return True
+    return False
 
 
 def build_orderish_intent(text: str, *, default_side: str = "") -> IntentResult | None:
@@ -158,6 +200,7 @@ def normalize_order_intent(intent: IntentResult, text: str = "") -> IntentResult
     from cbas_linebot.intents import Intent
 
     raw_text = (text or "").strip()
+    orderish_text = looks_like_orderish_text(raw_text)
     bare = _RX_NAME_QTY_ORDER.match(raw_text)
     code_price_side_qty = (
         _RX_SIDE_CODE_PRICE_STAR_QTY.match(raw_text)
@@ -184,6 +227,11 @@ def normalize_order_intent(intent: IntentResult, text: str = "") -> IntentResult
         intent.security_name = bare.group("name").strip()
         intent.quantity = int(bare.group("qty"))
         intent.summary = intent.summary or "bare security name + quantity order draft"
+
+    if orderish_text and intent.intent != Intent.ORDER:
+        intent.intent = Intent.ORDER
+        intent.confidence = "high"
+        intent.summary = intent.summary or "deterministic order-shaped text fallback"
 
     if intent.intent != Intent.ORDER:
         return intent

@@ -216,88 +216,35 @@ BEGIN
 END
 GO
 
-/* ---------- 10. FAQ: ingested from cbas_qa.pptx ---------- */
+/* ---------- 10. FAQ: approved fixed-format embedding corpus ---------- */
 IF OBJECT_ID('dbo.FAQ', 'U') IS NULL
 BEGIN
     CREATE TABLE dbo.FAQ (
         FaqID          BIGINT IDENTITY(1,1) PRIMARY KEY,
+        CorpusID       NVARCHAR(100) NOT NULL,
         Category       NVARCHAR(100) NULL,
         Question       NVARCHAR(MAX) NOT NULL,
         Answer         NVARCHAR(MAX) NOT NULL,
+        AliasesJson    NVARCHAR(MAX) NULL,
+        KeywordsJson   NVARCHAR(MAX) NULL,
+        MergedFromJson NVARCHAR(MAX) NULL,
+        EmbeddingText  NVARCHAR(MAX) NOT NULL,
         SourceFile     NVARCHAR(500) NULL,
-        EmbeddingJson  NVARCHAR(MAX) NULL,      -- JSON array of floats
-        EmbeddingModel VARCHAR(100) NULL,
-        Status         VARCHAR(20) NOT NULL DEFAULT 'active',
-        CreatedAt      DATETIME NOT NULL DEFAULT GETDATE(),
-        UpdatedAt      DATETIME NOT NULL DEFAULT GETDATE()
-    );
-END
-GO
-
-/* ---------- 11. History: ingested from learning_material/chats/ ---------- */
-IF OBJECT_ID('dbo.History', 'U') IS NULL
-BEGIN
-    CREATE TABLE dbo.History (
-        HistoryID      BIGINT IDENTITY(1,1) PRIMARY KEY,
-        CustomerSeq    VARCHAR(50)  NULL,       -- 1000, 1001 from filename
-        CustomerLabel  NVARCHAR(200) NULL,      -- raw label from filename
-        SenderType     VARCHAR(20)  NULL,       -- User / Account
-        SenderName     NVARCHAR(200) NULL,
-        SentAt         DATETIME NULL,
-        Message        NVARCHAR(MAX) NULL,
         EmbeddingJson  NVARCHAR(MAX) NULL,
         EmbeddingModel VARCHAR(100) NULL,
-        SourceFile     NVARCHAR(500) NULL,
-        CreatedAt      DATETIME NOT NULL DEFAULT GETDATE()
-    );
-    CREATE INDEX IX_History_CustomerSeq ON dbo.History(CustomerSeq);
-    CREATE INDEX IX_History_SentAt      ON dbo.History(SentAt);
-END
-GO
-
-/* ---------- 12. KnowledgeDraft: AI-generated, pending review ---------- */
-IF OBJECT_ID('dbo.KnowledgeDraft', 'U') IS NULL
-BEGIN
-    CREATE TABLE dbo.KnowledgeDraft (
-        DraftID        BIGINT IDENTITY(1,1) PRIMARY KEY,
-        Title          NVARCHAR(200) NOT NULL,
-        Category       NVARCHAR(100) NULL,
-        ProposedQ      NVARCHAR(MAX) NULL,
-        ProposedA      NVARCHAR(MAX) NOT NULL,
-        RiskLevel      VARCHAR(20) NOT NULL,    -- low / medium / high
-        SourceTaskIDs  NVARCHAR(MAX) NULL,
-        SourceMsgIDs   NVARCHAR(MAX) NULL,
-        WhyItMatters   NVARCHAR(MAX) NULL,
-        Status         VARCHAR(20) NOT NULL DEFAULT 'pending',  -- pending / approved / rejected / merged
-        Reviewer       NVARCHAR(100) NULL,
-        ReviewComment  NVARCHAR(MAX) NULL,
-        CreatedAt      DATETIME NOT NULL DEFAULT GETDATE(),
-        ReviewedAt     DATETIME NULL
-    );
-END
-GO
-
-/* ---------- 13. Knowledge: approved, in-production ---------- */
-IF OBJECT_ID('dbo.Knowledge', 'U') IS NULL
-BEGIN
-    CREATE TABLE dbo.Knowledge (
-        KnowledgeID    BIGINT IDENTITY(1,1) PRIMARY KEY,
-        Title          NVARCHAR(200) NOT NULL,
-        Category       NVARCHAR(100) NULL,
-        Question       NVARCHAR(MAX) NOT NULL,
-        Answer         NVARCHAR(MAX) NOT NULL,
-        Tags           NVARCHAR(MAX) NULL,
-        RiskLevel      VARCHAR(20) NOT NULL,
-        Version        INT NOT NULL DEFAULT 1,
         Status         VARCHAR(20) NOT NULL DEFAULT 'active',
-        EmbeddingJson  NVARCHAR(MAX) NULL,
-        EmbeddingModel VARCHAR(100) NULL,
-        ApprovedBy     NVARCHAR(100) NULL,
-        ApprovedAt     DATETIME NULL,
-        CreatedAt      DATETIME NOT NULL DEFAULT GETDATE(),
-        UpdatedAt      DATETIME NOT NULL DEFAULT GETDATE()
+        CreatedAt      DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME(),
+        UpdatedAt      DATETIME2 NOT NULL DEFAULT SYSUTCDATETIME()
     );
+    CREATE UNIQUE INDEX UX_FAQ_CorpusID ON dbo.FAQ(CorpusID);
+    CREATE INDEX IX_FAQ_Status_UpdatedAt ON dbo.FAQ(Status, UpdatedAt DESC);
+    CREATE INDEX IX_FAQ_Category ON dbo.FAQ(Category);
 END
 GO
+
+/* ---------- 11. Reserved: raw chat learning tables intentionally removed ----------
+   Raw chat tables are not part of the active schema. Approved customer-facing
+   FAQ retrieval uses dbo.FAQ only.
+*/
 
 PRINT 'CBAS_LineBot init migration finished.';

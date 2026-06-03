@@ -12,8 +12,9 @@ from pydantic import BaseModel
 from cbas_linebot.api.dashboard_state import broadcaster
 from cbas_linebot.features.identity import repo as identity_repo
 from cbas_linebot.features.order import repo as order_repo
-from cbas_linebot.features.quota import repo
+from cbas_linebot.features.quota import inventory, repo
 from cbas_linebot.integrations import line_client
+from cbas_linebot.storage import db_as400
 from cbas_linebot.storage.repos import message_log
 
 router = APIRouter(prefix="/api/quota", tags=["quota"])
@@ -43,6 +44,56 @@ class QuotaRespondReq(BaseModel):
     dry_run: bool = False
 
 
+def _normalize_tcri_code(value) -> str:
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    level = inventory._parse_tcri_level(raw)
+    if level is not None:
+        return str(level)
+    # ASTCRI sometimes carries non-TCRI numeric values for guaranteed CBs
+    # (e.g. 2895). Do not display those as a TCRI level.
+    return raw if not raw.isdigit() else ""
+
+
+def _tcri_display(info: dict | None) -> str:
+    if not info:
+        return ""
+    level = _normalize_tcri_code(info.get("TcriCode"))
+    guarantee_status = str(info.get("GuaranteeStatus") or "")
+    guarantee_kind = inventory._guarantee_kind(info)
+    if guarantee_kind == "special_bank_tcri5":
+        bank = "板信" if "板信" in guarantee_status else ("陽信" if "陽信" in guarantee_status else "板信/陽信")
+        return f"5({bank}有擔)"
+    if guarantee_kind == "guaranteed":
+        # If AS/400 TCRICD is a non-level numeric value (e.g. 5841), display the
+        # policy bucket instead of leaking the raw code.
+        return f"{level}(有擔)" if level else "1-4(有擔)"
+    return level
+
+
+def _enrich_rows_with_tcri(rows: list[dict]) -> list[dict]:
+    codes = sorted({str(r.get("Underlying") or "").strip().upper() for r in rows if str(r.get("Underlying") or "").strip()})
+    if not codes:
+        return rows
+    tcri_map: dict[str, str] = {}
+    try:
+        with db_as400.connect() as conn:
+            cur = conn.cursor()
+            for code in codes:
+                info = inventory._fetch_security_tcri(cur, code)  # admin read-only display helper
+                if info:
+                    info["SecurityCode"] = code
+                    inventory._merge_cmoney_guarantee([], info)
+                    tcri_map[code] = _tcri_display(info)
+    except Exception:
+        tcri_map = {}
+    for row in rows:
+        code = str(row.get("Underlying") or "").strip().upper()
+        row["TCRI"] = tcri_map.get(code, "")
+    return rows
+
+
 @router.get("/cb-lookup")
 async def cb_lookup(code: str = Query(default="")):
     if not code:
@@ -53,12 +104,14 @@ async def cb_lookup(code: str = Query(default="")):
 
 @router.get("/today")
 async def quota_today():
-    return {"rows": await repo.quota_today()}
+    rows = await repo.quota_today()
+    return {"rows": await db_as400.run_blocking(_enrich_rows_with_tcri, rows)}
 
 
 @router.get("/recent")
 async def quota_recent(days: int = Query(default=14, ge=1, le=90)):
-    return {"rows": await repo.quota_recent(days=days)}
+    rows = await repo.quota_recent(days=days)
+    return {"rows": await db_as400.run_blocking(_enrich_rows_with_tcri, rows)}
 
 
 @router.get("/summary")

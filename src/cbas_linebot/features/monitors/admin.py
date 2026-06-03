@@ -15,6 +15,7 @@ async def monitor_status(limit: int = Query(default=50, ge=1, le=200)):
     return {"ok": True, "notifications": rows}
 
 
+@router.get("/{monitor_code}/check")
 @router.post("/{monitor_code}/check")
 async def monitor_check(
     monitor_code: str,

@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -22,6 +23,39 @@ from cbas_linebot.storage.repos import llm_run
 
 log = logging.getLogger(__name__)
 PROMPT_VERSION = "intent_classifier_v1"
+
+QUOTA_WORDS = (
+    "額度", "有額度", "沒有額度", "還有嗎", "有嗎", "能給", "可以給", "可以買幾張",
+    "可買幾張", "能買幾張", "可以拆", "能拆", "留多久", "保留多久", "回覆張數",
+)
+
+
+def _extract_security_code(text: str) -> str:
+    m = re.search(r"(?<!\d)(\d{4,6})(?!\d)", text or "")
+    return m.group(1) if m else ""
+
+
+def _extract_quantity(text: str) -> int:
+    matches = re.findall(r"(\d+)\s*張", text or "")
+    if matches:
+        try:
+            return int(matches[-1])
+        except ValueError:
+            return 0
+    return 0
+
+
+def _looks_like_quota_request(text: str) -> bool:
+    clean = (text or "").strip()
+    if not clean:
+        return False
+    has_quota_word = any(w in clean for w in QUOTA_WORDS)
+    if not has_quota_word:
+        return False
+    explicit_order = any(w in clean for w in ("買進", "賣出", "下單", "委託")) or bool(re.search(r"\b[BS]\b|@", clean, re.I))
+    if explicit_order and not ("額度" in clean or "可以給" in clean or "能給" in clean):
+        return False
+    return True
 
 
 class Intent(StrEnum):
@@ -137,13 +171,43 @@ async def classify_message(
     cusid: str | None = None,
 ) -> IntentResult:
     started = time.perf_counter()
+    if _looks_like_quota_request(text):
+        security_code = _extract_security_code(text)
+        data = {
+            "intent": "quota",
+            "confidence": "high",
+            "name": "",
+            "email": "",
+            "security_code": security_code,
+            "security_name": "" if security_code else (text or "").strip(),
+            "bs": "",
+            "quantity": _extract_quantity(text),
+            "price": 0,
+            "summary": "客戶詢問額度或可給張數",
+            "route_source": "deterministic_quota_gate",
+        }
+        await llm_run.insert(
+            purpose="intent_classify", line_id=line_id, cusid=cusid,
+            model="deterministic", prompt_version=PROMPT_VERSION,
+            input_data={"system": "deterministic_quota_gate", "user": text}, output_data=data,
+            latency_ms=int((time.perf_counter() - started) * 1000),
+        )
+        return IntentResult(
+            intent=Intent.QUOTA,
+            confidence="high",
+            security_code=security_code,
+            security_name=data["security_name"],
+            quantity=data["quantity"],
+            summary=data["summary"],
+            raw=data,
+        )
     user_prompt = _build_user_prompt(
         text=text, bound=bound, cusname=cusname, active_task=active_task,
     )
     input_data = {"system": SYSTEM, "user": user_prompt}
     try:
         resp = await openai_client.chat(
-            model=settings.openai_cheap_model,
+            model=settings.openai_classifier_model,
             messages=[
                 {"role": "system", "content": SYSTEM},
                 {"role": "user", "content": user_prompt},
@@ -160,7 +224,7 @@ async def classify_message(
         log.exception("classifier failed")
         await llm_run.insert(
             purpose="intent_classify", line_id=line_id, cusid=cusid,
-            model=settings.openai_cheap_model, prompt_version=PROMPT_VERSION,
+            model=settings.openai_classifier_model, prompt_version=PROMPT_VERSION,
             input_data=input_data, error=str(exc),
             latency_ms=int((time.perf_counter() - started) * 1000),
         )
@@ -206,7 +270,7 @@ async def classify_message(
 
     await llm_run.insert(
         purpose="intent_classify", line_id=line_id, cusid=cusid,
-        model=settings.openai_cheap_model, prompt_version=PROMPT_VERSION,
+        model=settings.openai_classifier_model, prompt_version=PROMPT_VERSION,
         input_data=input_data, output_data=data,
         latency_ms=int((time.perf_counter() - started) * 1000),
     )

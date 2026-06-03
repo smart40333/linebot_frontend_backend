@@ -3,7 +3,7 @@
 Verifies:
   1. Both MSSQL connections work and all expected tables exist with row counts.
   2. OpenAI chat + embedding endpoints respond.
-  3. cb_list / customers / faq / history repos return without raising.
+  3. core repos return without raising.
   4. CSV output dir is writable.
   5. Every Intent has a handler reachable via the router.
 """
@@ -33,8 +33,7 @@ async def check_dbs():
     expected_linebot = {
         "LineID", "Pending_Identify", "Task", "MessageLog", "LLMRun", "ToolCallLog",
         "OrderLog", "QuotaInquiryLog", "Quota_Asking", "SettlementRelay",
-        "HandoffLog", "FAQ", "History", "KnowledgeDraft", "Knowledge",
-        "CB_Info",
+        "HandoffLog", "FAQ", "CB_Info",
     }
 
     try:

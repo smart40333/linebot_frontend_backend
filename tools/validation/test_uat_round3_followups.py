@@ -132,3 +132,82 @@ def test_classifier_prompt_distinguishes_numeric_code_from_chinese_name():
     assert "數字" in system or "numeric" in system.lower()
     assert "中文" in system
     assert "宇瞻" in system and "群聯三" in system
+
+
+def test_orderish_detector_catches_customer_batch_examples():
+    from cbas_linebot.features.order import handler as order_handler
+
+    assert order_handler.looks_like_orderish_text(
+        "66702復盛應用二 <> S*5@120.0 改價119.05"
+    )
+    assert order_handler.looks_like_orderish_text(
+        "16095   B*20@101.05\n41645   B*20@100\n\n140202 S*22@101.45"
+    )
+    assert order_handler.looks_like_orderish_text(
+        "統一證券\n\n超過漲跌幅就不掛，謝謝你！\n2026/5/25委託:\n\n140201 B*3@100\n15142 B*1@115\n23683 S*1@350"
+    )
+
+
+@pytest.mark.asyncio
+async def test_stale_identity_pending_state_does_not_push_already_bound_for_order_sheet(monkeypatch):
+    """Fresh order text must escape a stale identity waiting state.
+
+    Regression for the production incident where bound customers who sent
+    B*/S*@ order sheets were answered with the identity already-bound message.
+    """
+    from cbas_linebot.agent import orchestrator
+    from cbas_linebot.features.identity import notifications
+    from cbas_linebot.intents import Intent, IntentResult
+    from cbas_linebot.storage.repos import message_log, task as task_repo
+
+    events: list[tuple] = []
+
+    async def fake_claim(**kwargs):
+        return 3001, False
+
+    async def fake_attach(*args, **kwargs):
+        pass
+
+    async def fake_insert(**kwargs):
+        events.append(("msg_insert", kwargs.get("role"), kwargs.get("content")))
+        return 3002
+
+    async def fake_get_by_line_id(line_id):
+        return {"CUSID": "A123456789", "CUSNAME": "夏立麟", "Email": "x@example.com"}
+
+    async def fake_get_active(line_id):
+        return {"TaskID": 88, "TaskType": "identity", "Status": "waiting_user", "Summary": "identity awaiting email"}
+
+    async def fake_get_active_state(line_id):
+        return 88, {"identity": {"pending_email_for_name": "夏立麟", "original_text": "夏立麟"}}
+
+    async def fake_update(task_id, **kwargs):
+        events.append(("update", task_id, kwargs))
+
+    async def fake_push_already_bound(**kwargs):  # pragma: no cover - failure path
+        raise AssertionError("order sheet incorrectly triggered already-bound identity push")
+
+    async def fake_classify_message(**kwargs):
+        events.append(("classify", kwargs["text"]))
+        # Simulate a bad entrance-classifier result; normalize_order_intent must repair it.
+        return IntentResult(intent=Intent.IDENTITY, confidence="medium", summary="bad identity classification")
+
+    async def fake_dispatch(**kwargs):
+        events.append(("dispatch", kwargs["intent"].intent, kwargs["task_id"], kwargs["text"]))
+
+    monkeypatch.setattr(message_log, "claim_user_message", fake_claim)
+    monkeypatch.setattr(message_log, "attach_context", fake_attach)
+    monkeypatch.setattr(message_log, "insert", fake_insert)
+    monkeypatch.setattr(orchestrator.identity_repo, "get_by_line_id", fake_get_by_line_id)
+    monkeypatch.setattr(task_repo, "get_active", fake_get_active)
+    monkeypatch.setattr(task_repo, "get_active_state", fake_get_active_state)
+    monkeypatch.setattr(task_repo, "update", fake_update)
+    monkeypatch.setattr(notifications, "push_already_bound", fake_push_already_bound)
+    monkeypatch.setattr(orchestrator, "classify_message", fake_classify_message)
+    monkeypatch.setattr(orchestrator, "dispatch", fake_dispatch)
+
+    text = "66702復盛應用二 <> S*5@120.0 改價119.05"
+    await orchestrator.handle_user_message(line_id="U_ORDER_IDENTITY_STALE", text=text, line_message_id="m_order_identity_stale")
+
+    assert any(e[0] == "classify" and e[1] == text for e in events), events
+    assert any(e[0] == "dispatch" and e[1] == Intent.ORDER for e in events), events

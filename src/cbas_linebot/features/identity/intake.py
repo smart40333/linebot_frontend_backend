@@ -31,19 +31,57 @@ from cbas_linebot.storage.repos import llm_run, message_log, task as task_repo
 
 log = logging.getLogger(__name__)
 
-EMAIL_RX = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
-PROMPT_VERSION = "identity_classifier_v2"
+# Require a real-looking email domain with an alphabetic TLD. Trader order
+# prices such as ``B*20@101.05`` must not be mistaken for email addresses.
+EMAIL_RX = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}")
+PROMPT_VERSION = "identity_classifier_v3"
 
 _YES_TOKENS = {"是", "對", "好", "好啊", "可以", "沒錯", "確認", "要", "改", "修改", "yes", "y", "ok"}
 _NO_TOKENS = {"否", "不是", "不", "不要", "不用", "不改", "先不要", "取消", "no", "n"}
 _ACK_ONLY_TOKENS = {
     "好", "好的", "好喔", "好哦", "好啊", "收到", "了解", "瞭解", "知道", "明白",
-    "謝謝", "感謝", "ok", "okay", "thanks", "thankyou",
+    "清楚", "承", "承知", "謝謝", "感謝", "ok", "okay", "thanks", "thankyou",
+}
+_NON_NAME_TOKENS = _ACK_ONLY_TOKENS | {
+    "第一題", "第二題", "第三題", "第四題", "第五題", "第六題",
+    "題一", "題二", "題三", "題四", "題五", "問題", "回答", "簡答",
+    "是的", "同意", "不同意", "權利金", "歸零", "重大事件", "提前到期",
+    "可以麻煩", "麻煩", "請問", "開戶進度",
 }
 
 
 def _norm(text: str) -> str:
     return re.sub(r"[\s，。！？!?,.、]+", "", (text or "").strip()).lower()
+
+
+def _norm_name_token(text: str) -> str:
+    return re.sub(r"[\s，。！？!?,.、：:；;（）()]+", "", (text or "").strip())
+
+
+def _is_rejected_identity_name(name: str) -> bool:
+    """Return True when a candidate is a form answer/label, not a real name."""
+    s = _norm_name_token(name)
+    if not s:
+        return True
+    if s in _NON_NAME_TOKENS:
+        return True
+    if re.fullmatch(r"第?[一二三四五六七八九十0-9０-９]+題", s):
+        return True
+    if re.fullmatch(r"[一二三四五六七八九十0-9０-９]+", s):
+        return True
+    if any(k in s for k in ("請問", "麻煩", "通知", "開戶", "進度", "Email", "email", "mail", "信箱", "您")):
+        return True
+    return False
+
+
+def _valid_identity_name(name: str) -> str:
+    """Normalize and validate a strict Chinese real-person-name candidate."""
+    s = _norm_name_token(name)
+    if not re.fullmatch(r"[\u4e00-\u9fff]{2,5}", s):
+        return ""
+    if _is_rejected_identity_name(s):
+        return ""
+    return s
 
 
 def is_ack_only(text: str) -> bool:
@@ -55,12 +93,31 @@ def _is_question_or_email_discussion(text: str) -> bool:
     s = (text or "").strip().lower()
     if not s:
         return False
-    if any(mark in s for mark in ("?", "？", "嗎", "呢", "怎麼", "如何", "可不可以", "能不能")):
+    if any(mark in s for mark in ("?", "？", "嗎", "呢", "怎麼", "如何", "可不可以", "能不能", "請問")):
         return True
     # Mentioning the word email/mail without an actual address is discussion,
     # not identity data. E.g. "那我寄email嗎?" must not start binding.
     if ("email" in s or "mail" in s or "信箱" in s or "郵件" in s) and not EMAIL_RX.search(s):
         return True
+    if any(k in s for k in ("通知多增", "多增一位", "mail通知", "email通知", "信箱通知")):
+        return True
+    return False
+
+
+def _looks_like_official_identity_reply(text: str) -> bool:
+    """Official LINE identity form replies may include question marks in prompts."""
+    raw = text or ""
+    if not EMAIL_RX.search(raw):
+        return False
+    if re.search(r"(?:您(?:的)?(?:大名|姓名|名字)|姓名|名字|客戶姓名|大名)\s*(?:是|：|:)?", raw):
+        return True
+    lines = [ln.strip() for ln in re.split(r"[\r\n]+", raw) if ln.strip()]
+    for line in lines:
+        if EMAIL_RX.search(line):
+            continue
+        if re.match(r"^\s*(?:\d+|[０-９]+|[一二三四五六七八九十]+)\s*(?:[\.．、)]|\s+)", line):
+            if _clean_identity_name(line):
+                return True
     return False
 
 
@@ -81,9 +138,26 @@ def extract_name_only_identity_attempt(text: str) -> str:
     s = re.sub(r"^(?:您好|你好|哈囉|嗨|hi|hello)[，,。\s]*", "", s, flags=re.IGNORECASE)
     s = re.sub(r"^(?:我是|我叫|姓名(?:是|：|:)?|名字(?:是|：|:)?)\s*", "", s)
     s = s.strip(" ，,。；;：:")
-    if re.fullmatch(r"[\u4e00-\u9fff]{2,5}", s):
-        return s
-    return ""
+    return _valid_identity_name(s)
+
+
+def _clean_identity_email(candidate: str) -> str:
+    """Normalize an extracted identity email.
+
+    LINE identity prompts ask numbered questions. Customers often answer the
+    second question as ``2.xxx@example.com``; the ``2.`` is the question number,
+    not part of the email local-part.
+    """
+    s = (candidate or "").strip()
+    s = re.sub(r"^\s*(?:\d+|[０-９]+)\s*[\.．、)]\s*", "", s)
+    return s
+
+
+def _extract_identity_email(text: str) -> str:
+    m = EMAIL_RX.search(text or "")
+    if not m:
+        return ""
+    return _clean_identity_email(m.group(0))
 
 
 def extract_email_only_identity_attempt(text: str) -> str:
@@ -91,13 +165,13 @@ def extract_email_only_identity_attempt(text: str) -> str:
     raw = (text or "").strip()
     if _is_question_or_email_discussion(raw):
         return ""
-    m = EMAIL_RX.search(raw)
-    if not m:
+    email = _extract_identity_email(raw)
+    if not email:
         return ""
     # If text has obvious Chinese name plus email, this is not email-only.
     if extract_name_only_identity_attempt(EMAIL_RX.sub(" ", raw)):
         return ""
-    return m.group(0)
+    return email
 
 
 def looks_like_binding_status_query(text: str) -> bool:
@@ -140,6 +214,13 @@ Rules:
 - If the message looks like a question, complaint, order, quota/settlement
   request, or anything else, set is_identity=false.
 - Do not infer or invent. If unsure, return false.
+- Never treat form answers, acknowledgement words, or question labels as names.
+  Examples of NOT names: "了解", "瞭解", "清楚", "承", "第二題", "第一題",
+  "權利金", "歸零", "請問", "可以麻煩".
+- If the text only contains an email plus acknowledgements/question answers, return
+  is_identity=false, name="", email=<the email>.
+- For numbered official-LINE replies, extract the name only from the name field
+  (for example "1. 黃筱君" or "您的大名:余茹茵"), not from later answer fields.
 
 Return JSON only — no commentary, no markdown.
 """
@@ -156,15 +237,18 @@ class Classification:
 def _clean_identity_name(candidate: str) -> str:
     """Normalize a possible name extracted from name+email identity text."""
     s = EMAIL_RX.sub(" ", candidate or "")
-    s = re.sub(r"^(?:\s*\d+[\.、)]\s*)", "", s)
-    s = re.sub(r"(?:姓名|名字|客戶姓名)\s*(?:是|：|:)?", "", s)
+    s = re.sub(r"(?m)^\s*(?:\d+|[０-９]+|[一二三四五六七八九十]+)\s*(?:[\.．、)]|\s+)", "", s)
+    s = re.sub(r"(?:您(?:的)?(?:大名|姓名|名字)|姓名|名字|客戶姓名|大名)\s*(?:是|：|:)?", "", s)
     s = re.sub(r"^(?:您好|你好|哈囉|嗨|hi|hello)[，,。\s]*", "", s, flags=re.IGNORECASE)
     s = re.sub(r"^(?:我是|我叫)\s*", "", s)
     s = re.sub(r"(?:email|e-mail|mail|信箱|郵件)\s*(?:是|：|:)?", " ", s, flags=re.IGNORECASE)
     s = re.sub(r"(?:是|否|yes|no|y|n|同意|不同意|簡答|問題|回答)", " ", s, flags=re.IGNORECASE)
     s = re.sub(r"[\s，,。；;：:、]+", " ", s).strip()
-    m = re.search(r"[\u4e00-\u9fff]{2,5}", s)
-    return m.group(0) if m else ""
+    for m in re.finditer(r"[\u4e00-\u9fff]{2,5}", s):
+        name = _valid_identity_name(m.group(0))
+        if name:
+            return name
+    return ""
 
 
 def extract_complete_identity_attempt(text: str) -> tuple[str, str] | None:
@@ -177,12 +261,13 @@ def extract_complete_identity_attempt(text: str) -> tuple[str, str] | None:
     email, and yes/no answers.
     """
     raw = (text or "").strip()
-    if not raw or is_ack_only(raw) or _is_question_or_email_discussion(raw):
+    if not raw or is_ack_only(raw):
         return None
-    email_match = EMAIL_RX.search(raw)
-    if not email_match:
+    if _is_question_or_email_discussion(raw) and not _looks_like_official_identity_reply(raw):
         return None
-    email = email_match.group(0)
+    email = _extract_identity_email(raw)
+    if not email:
+        return None
     lines = [ln.strip() for ln in re.split(r"[\r\n]+", raw) if ln.strip()]
     name = ""
     for line in lines:
@@ -224,8 +309,8 @@ async def classify_identity_text(
             data = {}
         out = Classification(
             is_identity=bool(data.get("is_identity", False)),
-            name=str(data.get("name") or "").strip(),
-            email=str(data.get("email") or "").strip(),
+            name=_clean_identity_name(str(data.get("name") or "").strip()),
+            email=_clean_identity_email(str(data.get("email") or "").strip()),
             raw_output=data,
         )
         # Defensive: even if the model says yes, require a plausible name and an
@@ -450,6 +535,18 @@ async def continue_pending_change_confirmation(
     *, line_id: str, text: str, task_id: int, state: dict, cusname: str | None = None,
 ) -> bool:
     identity_state = (state.get("identity") or {}) if state else {}
+
+    # A stale identity follow-up must not consume fresh order instructions. In
+    # production, bound customers with an old identity state sent order sheets
+    # and received the "already bound" identity reply because the final UID
+    # firewall ran before checking whether the new text was actually identity
+    # data. Let order-shaped text continue through the normal order pipeline.
+    try:
+        from cbas_linebot.features.order import handler as order_handler
+        if order_handler.looks_like_orderish_text(text):
+            return False
+    except Exception:
+        log.exception("order-shaped guard in identity continuation failed")
 
     pending_name = identity_state.get("pending_email_for_name") or ""
     if pending_name:

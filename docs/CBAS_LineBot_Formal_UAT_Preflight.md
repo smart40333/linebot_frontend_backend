@@ -94,7 +94,7 @@ Expected:
 - MessageLog records user message and fallback/assistant response.
 - FAQ Learning tab can load candidates for the day.
 - Candidate remains learning-only; it is not automatically promoted to active FAQ.
-- Use `docs/templates/FAQ_Learning_Review_Template.md` or `.csv` for owner review.
+- Active FAQ maintenance source is `learning_material/FAQ/cbas_faq_learning_final.md`; vector-ingestion source is `learning_material/FAQ/cbas_faq_embedding_corpus.jsonl`. Old template/review files are archived outside the active project tree.
 
 ---
 

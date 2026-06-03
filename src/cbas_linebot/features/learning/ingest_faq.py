@@ -1,13 +1,7 @@
-"""Ingest authored FAQ learning material into dbo.FAQ.
+"""Parse authored FAQ learning material.
 
-Supported sources:
-- PPTX converted through markitdown (legacy cbas_qa.pptx flow)
-- DOCX through python-docx
-
-Safety: DOCX import defaults to dry-run. DOCX rows are inserted into active
-customer-facing dbo.FAQ only when the file is clearly an authored FAQ/knowledge
-source (FAQ path/name and explicit Q/A markers) and --commit is supplied.
-History-derived Q&A belongs in dbo.KnowledgeDraft pending human review, not FAQ.
+Database writes from PPTX/DOCX are disabled. The active FAQ table is rebuilt only
+from the fixed-format JSONL corpus via tools/db/import_faq_embedding_corpus.py.
 """
 
 from __future__ import annotations
@@ -18,9 +12,6 @@ import re
 import sys
 from pathlib import Path
 
-from cbas_linebot.core.config import settings
-from cbas_linebot.features.faq import repo as faq_repo
-from cbas_linebot.integrations import openai_client
 
 try:
     sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
@@ -184,31 +175,10 @@ def parse_docx(docx_path: Path) -> list[dict]:
 
 
 async def ingest(pptx_path: Path) -> int:
-    try:
-        from markitdown import MarkItDown  # type: ignore
-    except ImportError:
-        print("markitdown not installed. pip install 'markitdown[pptx]'")
-        return 0
-
-    md = MarkItDown().convert(str(pptx_path)).text_content
-    entries = parse_pptx(md)
-    print(f"Parsed {len(entries)} entries from {pptx_path.name}")
-    if not entries:
-        return 0
-
-    questions = [e["question"] for e in entries]
-    embeddings = await openai_client.embed(questions)
-
-    for entry, emb in zip(entries, embeddings):
-        await faq_repo.faq_insert(
-            category=entry["category"],
-            question=entry["question"],
-            answer=entry["answer"],
-            source_file=str(pptx_path.name),
-            embedding=emb,
-            embedding_model=settings.openai_embedding_model,
-        )
-    return len(entries)
+    raise RuntimeError(
+        "Legacy PPTX/DOCX DB ingestion is disabled. Update the fixed corpus JSONL "
+        "and run tools/db/import_faq_embedding_corpus.py instead."
+    )
 
 
 async def ingest_docx(docx_path: Path, *, commit: bool = False) -> int:
@@ -222,22 +192,15 @@ async def ingest_docx(docx_path: Path, *, commit: bool = False) -> int:
         return 0
     if len(approved) != len(entries):
         raise RuntimeError(
-            "Refusing to insert non-FAQ DOCX content into active FAQ. "
-            "Review as KnowledgeDraft before promotion."
+            "Refusing non-FAQ DOCX content. Edit the fixed Markdown/JSONL corpus "
+            "instead of writing review drafts to legacy DB tables."
         )
 
-    questions = [e["question"] for e in entries]
-    embeddings = await openai_client.embed(questions)
-    for entry, emb in zip(entries, embeddings):
-        await faq_repo.faq_insert(
-            category=entry["category"],
-            question=entry["question"],
-            answer=entry["answer"],
-            source_file=str(docx_path.name),
-            embedding=emb,
-            embedding_model=settings.openai_embedding_model,
-        )
-    return len(entries)
+    raise RuntimeError(
+        "Direct DOCX-to-FAQ DB writes are disabled. Update "
+        "learning_material/FAQ/cbas_faq_learning_final.md and "
+        "cbas_faq_embedding_corpus.jsonl, then run tools/db/import_faq_embedding_corpus.py."
+    )
 
 
 async def main(p: Path) -> None:

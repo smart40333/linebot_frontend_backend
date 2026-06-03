@@ -1,6 +1,6 @@
 # CBAS LineBot 啟動文件
 
-最後更新：2026-05-11
+最後更新：2026-05-29
 
 ## 固定網址與 LINE Webhook
 
@@ -39,24 +39,28 @@ https://bot.psccbas.com/webhook/line-bot
 
 ## 一鍵啟動
 
-在 Windows PowerShell 執行：
+Wayne 的一般一鍵啟動入口：
 
-```powershell
-cd D:\Claude_Code\Hermes\LineBot
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\start_all.ps1
+```bat
+D:\Claude_Code\Hermes\LineBot\start_cbas_linebot_and_admin.bat
 ```
 
-這會開三個視窗：
+這會啟動或略過已在執行中的完整正式 runtime：
 
-1. `CBAS admin :8002`
-2. `CBAS bot :8000`
-3. `CBAS tunnel`
+1. `CBAS LineBot :8000` — 內含 133008 / 105070 integrated monitor scheduler
+2. `CBAS Admin :8002` — direct canonical Admin runtime
+3. `CBAS Tunnel bot.psccbas.com` — formal Cloudflare tunnel，讓 LINE Developers webhook `https://bot.psccbas.com/webhook/line-bot` 可以打到本機 Bot
+
+注意：133008 / 105070 不再由專案根目錄的 `ON_THE_WAY_*` legacy folders 啟動；這些監控由 Bot runtime 內的 `src\cbas_linebot\features\monitors\scheduler.py` 執行。
+
+`start_cbas_linebot_and_admin.bat` 會先檢查 `https://bot.psccbas.com/health`；若已正常就略過 tunnel，若不通才會開啟 `scripts\start_tunnel.py --port 8000 --hostname bot.psccbas.com`。
 
 啟動後確認：
 
 ```powershell
 Invoke-RestMethod http://127.0.0.1:8000/health
 Invoke-RestMethod http://127.0.0.1:8002/health
+Invoke-RestMethod https://bot.psccbas.com/health
 ```
 
 Admin Dashboard：
